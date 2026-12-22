@@ -162,7 +162,8 @@ export default memo(function PassageAnnotations({ active }: { active: boolean })
 const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRange, reply }: { identity: string; sourceRange?: Range; reply: RefObject<HTMLElement | null> }) {
   const session = useDocumentSession();
   const state = useSessionSelector(session, state => ({ ready: state.ready, epoch: state.epoch, metadata: state.metadata, preferences: state.preferences, draft: state.drafts[identity] }), sameFields);
-  const [position, setPosition] = useState({ left: 0, top: 0, clipPath: "none", visibility: "hidden" as "hidden" | "visible" });
+  const [position, setPosition] = useState<{ left: number; top: number; clipPath: string; visibility: "hidden" | "visible"; position: "fixed" | "absolute" }>({ left: 0, top: 0, clipPath: "none", visibility: "hidden", position: "absolute" });
+  const [portalTarget, setPortalTarget] = useState<HTMLElement>(() => document.body);
   const [sending, setSending] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const popup = useRef<HTMLDivElement>(null);
@@ -199,7 +200,10 @@ const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRang
     let layoutChanged = true;
     let offset = 0;
     const place = () => {
-      frame = 0;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       const source = annotation.source;
       let sourceElement: Element | null | undefined = sourceRange?.startContainer.parentElement;
       let passageRange = sourceRange?.startContainer.isConnected ? sourceRange : null;
@@ -236,7 +240,8 @@ const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRang
       if (reserved.current && reserved.current !== paragraph) annotationSpace(reserved.current, identity, 0);
       if (layoutChanged || reserved.current !== paragraph) {
         reserved.current = paragraph;
-        offset = annotationSpace(paragraph, identity, height + 8);
+        offset = 0;
+        annotationSpace(paragraph, identity, 0);
         layoutChanged = false;
       }
       const paragraphBounds = paragraph.getBoundingClientRect();
@@ -256,8 +261,19 @@ const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRang
       }
       const preferredLeft = (paragraph.matches(".native-table") ? paragraphBounds.right : bounds.right) - width;
       const left = Math.max(viewport.left + 8, Math.min(preferredLeft, viewport.right - width - 8));
+      const scroller = paragraph.closest(".document-scroll, .aside-reader-scroll, .aside-conversation-scroll, .response-scroll");
+      if (scroller instanceof HTMLElement) {
+        if (getComputedStyle(scroller).position === "static") scroller.style.position = "relative";
+        const scrollerBounds = scroller.getBoundingClientRect();
+        const absTop = top - scrollerBounds.top + scroller.scrollTop;
+        const absLeft = left - scrollerBounds.left + scroller.scrollLeft;
+        setPortalTarget(current => current === scroller ? current : scroller);
+        setPosition(current => current.left === absLeft && current.top === absTop && current.clipPath === "none" && current.visibility === "visible" && current.position === "absolute" ? current : { left: absLeft, top: absTop, clipPath: "none", visibility: "visible", position: "absolute" });
+        return;
+      }
       const clipPath = `inset(${Math.max(0, viewport.top - top)}px 0 ${Math.max(0, top + height - viewport.bottom)}px 0)`;
-      setPosition(current => current.left === left && current.top === top && current.clipPath === clipPath && current.visibility === "visible" ? current : { left, top, clipPath, visibility: "visible" });
+      setPortalTarget(current => current === document.body ? current : document.body);
+      setPosition(current => current.left === left && current.top === top && current.clipPath === clipPath && current.visibility === "visible" && current.position === "fixed" ? current : { left, top, clipPath, visibility: "visible", position: "fixed" });
     };
     const element = comment.current;
     if (element) {
@@ -280,13 +296,13 @@ const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRang
       if (viewport) observer.observe(viewport);
     }
     window.addEventListener("resize", invalidate);
-    document.addEventListener("scroll", schedule, true);
+    document.addEventListener("scroll", place, true);
     document.addEventListener("inknb-annotations-layout", invalidate);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", invalidate);
-      document.removeEventListener("scroll", schedule, true);
+      document.removeEventListener("scroll", place, true);
       document.removeEventListener("inknb-annotations-layout", invalidate);
     };
   }, [annotation, draft?.content, sourceRange, session, state.ready, state.epoch]);
@@ -440,6 +456,6 @@ const PassageAnnotation = memo(function PassageAnnotation({ identity, sourceRang
         </div>
       )}
     </>,
-    document.body,
+    portalTarget,
   );
 });
