@@ -281,7 +281,7 @@ const DeliveryReceipt = memo(function DeliveryReceipt({ request, named = false }
   const label = request.state === "failed"
     ? "Not sent"
     : working
-      ? "Working…"
+      ? ""
       : request.state === "sending"
         ? "Sending"
         : request.state === "pending"
@@ -298,9 +298,9 @@ const DeliveryReceipt = memo(function DeliveryReceipt({ request, named = false }
           : request.state === "delivered" ? Check : CheckCheck;
   return (
     <div className={`delivery ${request.state}${working ? " working" : ""}`}>
-      <span className="delivery-receipt" role="status">
+      <span className="delivery-receipt" role="status" aria-label={working ? "Working" : undefined}>
         <Icon size={14} strokeWidth={1.6} aria-hidden="true" className={working ? "delivery-spinner" : undefined} />
-        {named ? `${agentAttribution(recipient)}: ${label}` : label}
+        {named && label ? `${agentAttribution(recipient)}: ${label}` : label}
       </span>
       {request.state === "failed" && request.error && (
         <details className="inspection">
