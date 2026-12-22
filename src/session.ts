@@ -1294,6 +1294,7 @@ export class DocumentSession extends DocumentReader {
           sessionId: binding.sessionId,
           message,
         });
+        return;
       } else {
         await invoke("deliver_codex", {
           requestId: request.id,
