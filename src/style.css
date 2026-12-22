@@ -983,6 +983,19 @@ kbd {
 .delivery-receipt > svg {
   flex-shrink: 0;
 }
+.delivery-spinner {
+  animation: delivery-spin 1s linear infinite;
+}
+@keyframes delivery-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .delivery-spinner {
+    animation: none;
+  }
+}
 .status-dot {
   height: 4px;
   width: 4px;

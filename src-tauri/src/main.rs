@@ -1090,6 +1090,8 @@ async fn deliver_antigravity(
         }
         command
             .args([
+                "--model",
+                "Gemini Helium (Low)",
                 "-p",
                 &message,
                 "--dangerously-skip-permissions",
@@ -1098,27 +1100,62 @@ async fn deliver_antigravity(
             ])
             .env("ANTIGRAVITY_CONVERSATION_ID", &session_id)
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         let state = app.state::<DesktopState>();
-        match command.spawn() {
-            Ok(_child) => {
-                state
-                    .events
-                    .lock()
-                    .map_err(|error| error.to_string())?
-                    .finish_delivery(&request_id, "queued")?;
-                Ok(())
-            }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
             Err(error) => {
                 state
                     .events
                     .lock()
                     .map_err(|error| error.to_string())?
                     .finish_delivery(&request_id, "unstarted")?;
-                Err(format!("Antigravity CLI could not start: {error}"))
+                return Err(format!("Antigravity CLI could not start: {error}"));
+            }
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut timed_out = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Err(_) => {
+                    let _ = child.kill();
+                    break;
+                }
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
             }
         }
+        let output = child.wait_with_output();
+        let ok = output
+            .as_ref()
+            .map(|result| result.status.success())
+            .unwrap_or(false);
+        state
+            .events
+            .lock()
+            .map_err(|error| error.to_string())?
+            .finish_delivery(&request_id, if ok { "queued" } else { "uncertain" })?;
+        if ok {
+            return Ok(());
+        }
+        if timed_out {
+            return Err("Antigravity timed out while working on this aside.".into());
+        }
+        let detail = output
+            .map(|output| {
+                String::from_utf8_lossy(&output.stderr)
+                    .chars()
+                    .take(1200)
+                    .collect::<String>()
+            })
+            .unwrap_or_else(|error| error.to_string());
+        Err(format!("Antigravity failed: {detail}"))
     })
     .await
     .map_err(|error| error.to_string())?

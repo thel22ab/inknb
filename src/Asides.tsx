@@ -25,6 +25,7 @@ import {
   CheckCheck,
   Clock3,
   CircleAlert,
+  LoaderCircle,
   Send,
   Copy,
   CopyCheck,
@@ -276,24 +277,29 @@ const Composer = memo(function Composer({
 
 const DeliveryReceipt = memo(function DeliveryReceipt({ request, named = false }: { request: AgentRequest; named?: boolean }) {
   const recipient = useAsideSelector(state => request.binding ?? defaultAgent(state.metadata));
+  const working = request.state === "sending" && recipient?.provider === "antigravity";
   const label = request.state === "failed"
     ? "Not sent"
-    : request.state === "sending"
-      ? "Sending"
-      : request.state === "pending"
-        ? recipient ? "Queued" : "Saved"
-        : request.state === "delivered" ? "Sent" : "Replied";
+    : working
+      ? "Working…"
+      : request.state === "sending"
+        ? "Sending"
+        : request.state === "pending"
+          ? recipient ? "Queued" : "Saved"
+          : request.state === "delivered" ? "Sent" : "Replied";
   const Icon = request.state === "failed"
     ? CircleAlert
-    : request.state === "sending"
-      ? Send
-      : request.state === "pending"
-        ? Clock3
-        : request.state === "delivered" ? Check : CheckCheck;
+    : working
+      ? LoaderCircle
+      : request.state === "sending"
+        ? Send
+        : request.state === "pending"
+          ? Clock3
+          : request.state === "delivered" ? Check : CheckCheck;
   return (
-    <div className={`delivery ${request.state}`}>
+    <div className={`delivery ${request.state}${working ? " working" : ""}`}>
       <span className="delivery-receipt" role="status">
-        <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
+        <Icon size={14} strokeWidth={1.6} aria-hidden="true" className={working ? "delivery-spinner" : undefined} />
         {named ? `${agentAttribution(recipient)}: ${label}` : label}
       </span>
       {request.state === "failed" && request.error && (
