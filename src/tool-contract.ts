@@ -254,7 +254,7 @@ export const toolSchemas = {
   agent_connect: z
     .object({
       documentId: z.string().uuid(),
-      provider: z.enum(["codex", "claude"]),
+      provider: z.enum(["codex", "claude", "antigravity"]),
       sessionId: z.string().trim().min(1),
       commandPath: z.string().startsWith("/").optional(),
       name: z.string().trim().min(1).max(120).optional(),

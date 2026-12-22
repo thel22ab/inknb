@@ -41,7 +41,7 @@ export const agentAnswerSchema = z
   );
 
 export const agentIdentitySchema = z.object({
-  provider: z.enum(["codex", "claude", "automation"]),
+  provider: z.enum(["codex", "claude", "antigravity", "automation"]),
   sessionId: z.string(),
   label: z.string(),
   name: z.string().min(1).max(120).optional(),
@@ -130,7 +130,7 @@ export const threadSchema = z.object({
 });
 
 export const bindingSchema = z.object({
-  provider: z.enum(["codex", "claude"]),
+  provider: z.enum(["codex", "claude", "antigravity"]),
   sessionId: z.string().min(1),
   label: z.string(),
   commandPath: z.string(),

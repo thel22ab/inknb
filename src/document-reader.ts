@@ -78,6 +78,7 @@ export abstract class DocumentReader {
     sourceScrollTop: 0,
     commandPath: "",
     codexPath: "",
+    agyPath: "",
     socketPath: "",
     profile: null,
   };

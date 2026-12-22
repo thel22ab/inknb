@@ -7,7 +7,7 @@ export type DocumentState = Pick<SessionState,
   | "preferences" | "saving" | "status" | "error" | "externalChange"
   | "threadReads" | "previewInformation" | "previewSelection" | "previewRuntime"
   | "previewArtifactId" | "previewLocation" | "previewHost"
-  | "commandPath" | "codexPath" | "socketPath"
+  | "commandPath" | "codexPath" | "agyPath" | "socketPath"
 > & { metadata: Omit<Metadata, "nativeDocument"> };
 
 type DocumentFields = Omit<DocumentState, "text" | "metadata">;
@@ -51,7 +51,7 @@ export function documentState(state: SessionState): DocumentState {
     previewInformation: state.previewInformation, previewSelection: state.previewSelection,
     previewRuntime: state.previewRuntime, previewArtifactId: state.previewArtifactId,
     previewLocation: state.previewLocation, previewHost: state.previewHost,
-    commandPath: state.commandPath, codexPath: state.codexPath, socketPath: state.socketPath,
+    commandPath: state.commandPath, codexPath: state.codexPath, agyPath: state.agyPath, socketPath: state.socketPath,
   };
 }
 

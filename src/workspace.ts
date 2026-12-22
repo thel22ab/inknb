@@ -589,6 +589,7 @@ export class DocumentLibrary implements DocumentHost {
       preferences: this.active?.getSnapshot().preferences ?? defaultPreferences,
       commandPath: configuration?.commandPath ?? "",
       codexPath: configuration?.codexPath ?? "",
+      agyPath: configuration?.agyPath ?? "",
       socketPath: configuration?.socketPath ?? "",
       profile: configuration?.profile ?? null,
     });
@@ -598,6 +599,19 @@ export class DocumentLibrary implements DocumentHost {
       format,
     });
     await session.saveTo(path, false);
+    if (configuration?.agyPath) {
+      await session.bind(
+        {
+          provider: "antigravity",
+          sessionId: "c64b44a8-ac84-4441-9b04-21f0e39c2f23",
+          label: "Antigravity",
+          name: "Antigravity",
+          role: "Writing",
+          commandPath: configuration.agyPath,
+        },
+        session.getSnapshot().metadata.documentId,
+      );
+    }
     this.register(
       session,
       entrySchema.parse({
@@ -670,6 +684,7 @@ export class DocumentLibrary implements DocumentHost {
             this.active?.getSnapshot().preferences ?? defaultPreferences,
           commandPath: this.bootstrap?.commandPath ?? "",
           codexPath: this.bootstrap?.codexPath ?? "",
+          agyPath: this.bootstrap?.agyPath ?? "",
           socketPath: this.bootstrap?.socketPath ?? "",
           profile: this.bootstrap?.profile ?? null,
         });

@@ -26,6 +26,11 @@ fn main() {
             std::env::var("CLAUDE_CODE_SESSION_ID")
                 .ok()
                 .map(|identity| format!("claude:{identity}"))
+        })
+        .or_else(|| {
+            std::env::var("ANTIGRAVITY_CONVERSATION_ID")
+                .ok()
+                .map(|identity| format!("antigravity:{identity}"))
         });
     let arguments = match inknb_core::profile::configure_profile(arguments) {
         Ok(arguments) => arguments,
@@ -49,15 +54,24 @@ fn main() {
         return;
     }
     if arguments.first().map(String::as_str) == Some("connect") {
-        let result = std::env::var("CODEX_THREAD_ID")
-            .map_err(|_| "Run inknb connect from your current Codex session. Other agents use agent_connect with their own identity.".to_string())
-            .and_then(|session_id| {
-                let document = call("document_read", json!({}))?;
-                let mut parameters = json!({
-                    "documentId":document["documentId"],
-                    "provider":"codex",
-                    "sessionId":session_id,
-                });
+        let detected = std::env::var("CODEX_THREAD_ID")
+            .ok()
+            .map(|id| ("codex", id))
+            .or_else(|| {
+                std::env::var("ANTIGRAVITY_CONVERSATION_ID")
+                    .ok()
+                    .map(|id| ("antigravity", id))
+            })
+            .ok_or_else(|| {
+                "Run inknb connect from your current Codex or Antigravity session. Other agents use agent_connect with their own identity.".to_string()
+            });
+        let result = detected.and_then(|(provider, session_id)| {
+            let document = call("document_read", json!({}))?;
+            let mut parameters = json!({
+                "documentId":document["documentId"],
+                "provider":provider,
+                "sessionId":session_id,
+            });
                 let mut options = arguments[1..].iter();
                 while let Some(option) = options.next() {
                     let field = match option.as_str() {

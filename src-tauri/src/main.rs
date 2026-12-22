@@ -186,6 +186,7 @@ struct Bootstrap {
     requested_path: Option<String>,
     command_path: String,
     codex_path: Option<String>,
+    agy_path: Option<String>,
     socket_path: String,
     profile: Option<String>,
 }
@@ -332,6 +333,7 @@ fn bootstrap(state: State<DesktopState>) -> Result<Bootstrap, String> {
             .to_string_lossy()
             .into_owned(),
         codex_path: find_executable("codex"),
+        agy_path: find_executable("agy"),
         socket_path: socket_path()?.to_string_lossy().into_owned(),
         profile: application_profile().map(str::to_owned),
     })
@@ -1041,6 +1043,82 @@ async fn deliver_codex(
         Err(format!(
             "Delivery needs reconciliation by the agent: {detail}"
         ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn deliver_antigravity(
+    app: tauri::AppHandle,
+    request_id: String,
+    command_path: String,
+    session_id: String,
+    message: String,
+) -> Result<(), String> {
+    uuid::Uuid::parse_str(&request_id).map_err(|_| "Invalid work request identity.")?;
+    let resolved_path = if !command_path.is_empty() {
+        command_path
+    } else {
+        find_executable("agy").ok_or_else(|| {
+            "Could not find the Antigravity CLI (agy). Install agy or reconnect with its path."
+                .to_string()
+        })?
+    };
+    if !Path::new(&resolved_path).is_absolute() || !Path::new(&resolved_path).is_file() {
+        return Err("The agent must reconnect using its installed Antigravity CLI (agy).".into());
+    }
+    let state = app.state::<DesktopState>();
+    let receipt = state
+        .events
+        .lock()
+        .map_err(|error| error.to_string())?
+        .begin_delivery(&request_id)?;
+    if receipt == "queued" {
+        return Ok(());
+    }
+    if receipt != "new" {
+        return Err(
+            "Delivery is unconfirmed. The agent must reconcile this request before retrying."
+                .into(),
+        );
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut command = std::process::Command::new(&resolved_path);
+        if uuid::Uuid::parse_str(&session_id).is_ok() {
+            command.args(["--resume", &session_id]);
+        }
+        command
+            .args([
+                "-p",
+                &message,
+                "--dangerously-skip-permissions",
+                "--output-format",
+                "json",
+            ])
+            .env("ANTIGRAVITY_CONVERSATION_ID", &session_id)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let state = app.state::<DesktopState>();
+        match command.spawn() {
+            Ok(_child) => {
+                state
+                    .events
+                    .lock()
+                    .map_err(|error| error.to_string())?
+                    .finish_delivery(&request_id, "queued")?;
+                Ok(())
+            }
+            Err(error) => {
+                state
+                    .events
+                    .lock()
+                    .map_err(|error| error.to_string())?
+                    .finish_delivery(&request_id, "unstarted")?;
+                Err(format!("Antigravity CLI could not start: {error}"))
+            }
+        }
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1803,6 +1881,7 @@ fn main() {
             editing_action,
             clipboard_write,
             deliver_codex,
+            deliver_antigravity,
             history_read,
             revision_read,
             delivery_receipts,
