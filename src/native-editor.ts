@@ -7,7 +7,7 @@ import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import type { DecorationAttrs } from "prosemirror-view";
 import { Fragment, Slice } from "prosemirror-model";
 import type { Node as DocumentNode } from "prosemirror-model";
-import { baseKeymap, chainCommands } from "prosemirror-commands";
+import { baseKeymap, chainCommands, setBlockType } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { gapCursor } from "prosemirror-gapcursor";
 import {
@@ -375,24 +375,262 @@ export class NativeEditor extends NativeDocumentModel {
         return false;
       return liftListItem(nativeSchema.nodes.list_item)(state, dispatch);
     };
+    const demoteHeadingOnBackspace: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection) || !selection.empty) return false;
+      const { $from } = selection;
+      if ($from.parentOffset !== 0 || $from.parent.type !== nativeSchema.nodes.heading)
+        return false;
+      return setBlockType(nativeSchema.nodes.paragraph)(state, dispatch);
+    };
+    const exitEmptyCodeBlockOnBackspace: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection) || !selection.empty) return false;
+      const { $from } = selection;
+      if (
+        $from.parentOffset !== 0 ||
+        $from.parent.type !== nativeSchema.nodes.code_block ||
+        $from.parent.content.size !== 0
+      )
+        return false;
+      return setBlockType(nativeSchema.nodes.paragraph)(state, dispatch);
+    };
+    const handleBackspace = chainCommands(
+      exitListOnBackspace,
+      demoteHeadingOnBackspace,
+      exitEmptyCodeBlockOnBackspace,
+    );
+    const splitListItemPreservingTask: Command = (state, dispatch) => {
+      const { $from } = state.selection;
+      for (let depth = $from.depth; depth > 0; depth -= 1) {
+        const node = $from.node(depth);
+        if (node.type === nativeSchema.nodes.list_item) {
+          return splitListItem(
+            nativeSchema.nodes.list_item,
+            node.attrs.checked !== null ? { checked: false } : undefined,
+          )(state, dispatch);
+        }
+      }
+      return false;
+    };
+    const insertHardBreak: Command = (state, dispatch) => {
+      if (state.selection.$from.parent.type === nativeSchema.nodes.code_block) {
+        if (dispatch) dispatch(state.tr.insertText("\n").scrollIntoView());
+        return true;
+      }
+      const hardBreak = nativeSchema.nodes.hard_break;
+      if (!state.selection.$from.parent.type.validContent(Fragment.from(hardBreak.create())))
+        return false;
+      if (dispatch)
+        dispatch(state.tr.replaceSelectionWith(hardBreak.create()).scrollIntoView());
+      return true;
+    };
+    const indentCodeBlock: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (
+        !(selection instanceof TextSelection) ||
+        selection.$from.parent.type !== nativeSchema.nodes.code_block ||
+        selection.$from.parent !== selection.$to.parent
+      )
+        return false;
+      if (!dispatch) return true;
+      if (selection.empty) {
+        dispatch(state.tr.insertText("  ").scrollIntoView());
+        return true;
+      }
+      const blockStart = selection.$from.start();
+      const text = selection.$from.parent.textContent;
+      const startOffset = selection.$from.parentOffset;
+      const endOffset = selection.$to.parentOffset;
+      const lineStart = text.lastIndexOf("\n", Math.max(0, startOffset - 1)) + 1;
+      const lines = text.slice(lineStart, endOffset).split("\n");
+      const indented = lines.map((line) => `  ${line}`).join("\n");
+      const transaction = state.tr.insertText(
+        indented,
+        blockStart + lineStart,
+        blockStart + endOffset,
+      );
+      dispatch(
+        transaction
+          .setSelection(
+            TextSelection.create(
+              transaction.doc,
+              selection.from + 2,
+              selection.to + lines.length * 2,
+            ),
+          )
+          .scrollIntoView(),
+      );
+      return true;
+    };
+    const outdentCodeBlock: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (
+        !(selection instanceof TextSelection) ||
+        selection.$from.parent.type !== nativeSchema.nodes.code_block ||
+        selection.$from.parent !== selection.$to.parent
+      )
+        return false;
+      if (!dispatch) return true;
+      const blockStart = selection.$from.start();
+      const text = selection.$from.parent.textContent;
+      const startOffset = selection.$from.parentOffset;
+      const endOffset = selection.$to.parentOffset;
+      const lineStart = text.lastIndexOf("\n", Math.max(0, startOffset - 1)) + 1;
+      const sliceEnd = selection.empty
+        ? Math.min(text.length, Math.max(startOffset, lineStart + 2))
+        : endOffset;
+      const lines = text.slice(lineStart, sliceEnd).split("\n");
+      let firstRemoved = 0;
+      let totalRemoved = 0;
+      const outdented = lines
+        .map((line, index) => {
+          const match = /^(?: {1,2}|\t)/.exec(line);
+          if (!match) return line;
+          const removed = match[0].length;
+          if (index === 0) firstRemoved = removed;
+          totalRemoved += removed;
+          return line.slice(removed);
+        })
+        .join("\n");
+      if (!totalRemoved) return true;
+      const transaction = state.tr.insertText(
+        outdented,
+        blockStart + lineStart,
+        blockStart + sliceEnd,
+      );
+      const nextFrom = Math.max(blockStart + lineStart, selection.from - firstRemoved);
+      const nextTo = Math.max(nextFrom, selection.to - totalRemoved);
+      dispatch(
+        transaction
+          .setSelection(TextSelection.create(transaction.doc, nextFrom, nextTo))
+          .scrollIntoView(),
+      );
+      return true;
+    };
+    const appendTableRowAndMove: Command = (state, dispatch) => {
+      const { $from } = state.selection;
+      let inCell = false;
+      for (let depth = $from.depth; depth > 0; depth -= 1) {
+        const role = $from.node(depth).type.spec.tableRole;
+        if (role === "cell" || role === "header_cell") {
+          inCell = true;
+          break;
+        }
+      }
+      if (!inCell) return false;
+      if (!dispatch) return addRowAfter(state);
+      let added = false;
+      addRowAfter(state, (transaction) => {
+        added = true;
+        const nextState = state.apply(transaction);
+        goToNextCell(1)(nextState, (moveTransaction) => {
+          transaction.setSelection(
+            Selection.fromJSON(transaction.doc, moveTransaction.selection.toJSON()),
+          );
+        });
+        dispatch(transaction.scrollIntoView());
+      });
+      return added;
+    };
+    const exitTrailingTable =
+      (requireBottomLine: boolean): Command =>
+      (state, dispatch, view) => {
+        const { selection } = state;
+        if (!(selection instanceof TextSelection)) return false;
+        const { $from } = selection;
+        let tableDepth = -1;
+        let rowDepth = -1;
+        let cellDepth = -1;
+        for (let depth = $from.depth; depth > 0; depth -= 1) {
+          const role = $from.node(depth).type.spec.tableRole;
+          if (role === "cell" || role === "header_cell") cellDepth = depth;
+          if (role === "row") rowDepth = depth;
+          if (role === "table") {
+            tableDepth = depth;
+            break;
+          }
+        }
+        if (tableDepth < 1 || rowDepth < 1 || cellDepth < 1) return false;
+        const table = $from.node(tableDepth);
+        const parent = $from.node(tableDepth - 1);
+        if ($from.index(tableDepth - 1) !== parent.childCount - 1) return false;
+        if (requireBottomLine) {
+          if (!selection.empty) return false;
+          if ($from.index(tableDepth) !== table.childCount - 1) return false;
+          const cell = $from.node(cellDepth);
+          if ($from.index(cellDepth) !== cell.childCount - 1) return false;
+          if (view && !view.endOfTextblock("down")) return false;
+        }
+        const afterTable = $from.after(tableDepth);
+        const paragraph = nativeSchema.nodes.paragraph.create();
+        if (dispatch) {
+          const transaction = state.tr.insert(afterTable, paragraph);
+          dispatch(
+            transaction
+              .setSelection(TextSelection.create(transaction.doc, afterTable + 1))
+              .scrollIntoView(),
+          );
+        }
+        return true;
+      };
+    const exitTrailingCodeBlockOnDown: Command = (state, dispatch, view) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection) || !selection.empty) return false;
+      const { $from } = selection;
+      if ($from.parent.type !== nativeSchema.nodes.code_block || $from.depth < 1)
+        return false;
+      const parent = $from.node($from.depth - 1);
+      if ($from.index($from.depth - 1) !== parent.childCount - 1) return false;
+      if (view && !view.endOfTextblock("down")) return false;
+      const afterBlock = $from.after($from.depth);
+      const paragraph = nativeSchema.nodes.paragraph.create();
+      if (dispatch) {
+        const transaction = state.tr.insert(afterBlock, paragraph);
+        dispatch(
+          transaction
+            .setSelection(TextSelection.create(transaction.doc, afterBlock + 1))
+            .scrollIntoView(),
+        );
+      }
+      return true;
+    };
     const shortcuts = new ShortcutResolver();
     this.editor = new EditorView(host, {
       handleKeyDown: (view, event) => shortcuts.handle(event, session.getSnapshot().preferences, "editor", identity => {
         if (formattingCommands[identity]) return this.format(identity);
         const commands: Record<string, Command> = {
-          "editor.new-paragraph": chainCommands(splitListItem(nativeSchema.nodes.list_item), baseKeymap.Enter),
-          "editor.indent": chainCommands(goToNextCell(1), sinkListItem(nativeSchema.nodes.list_item)),
-          "editor.outdent": chainCommands(goToNextCell(-1), liftListItem(nativeSchema.nodes.list_item)),
+          "editor.new-paragraph": chainCommands(splitListItemPreservingTask, baseKeymap.Enter),
+          "editor.indent": chainCommands(
+            indentCodeBlock,
+            goToNextCell(1),
+            appendTableRowAndMove,
+            sinkListItem(nativeSchema.nodes.list_item),
+          ),
+          "editor.outdent": chainCommands(
+            outdentCodeBlock,
+            goToNextCell(-1),
+            liftListItem(nativeSchema.nodes.list_item),
+          ),
         };
         return commands[identity]?.(view.state, view.dispatch, view) ?? false;
       }),
       state: this.state.reconfigure({
         plugins: [
           ...this.state.plugins,
-          keymap({ Backspace: exitListOnBackspace }),
+          keymap({
+            Backspace: handleBackspace,
+            "Mod-Backspace": handleBackspace,
+            "Shift-Backspace": handleBackspace,
+            "Alt-Backspace": handleBackspace,
+            "Ctrl-h": handleBackspace,
+            "Shift-Enter": insertHardBreak,
+            "Mod-Enter": exitTrailingTable(false),
+            ArrowDown: chainCommands(exitTrailingTable(true), exitTrailingCodeBlockOnDown),
+          }),
+          tableEditing({ allowTableNodeSelection: true }),
           keymap(baseKeymap),
           gapCursor(),
-          tableEditing({ allowTableNodeSelection: true }),
           decorations,
         ],
       }),
@@ -528,9 +766,37 @@ export class NativeEditor extends NativeDocumentModel {
           void copyImage(image).catch((error) => session.fail(error));
           return true;
         },
-        paste: (_view, event) => {
+        paste: (view, event) => {
           const files = clipboardImages(event.clipboardData);
-          if (!files.length) return false;
+          if (!files.length) {
+            const pastedText = event.clipboardData?.getData("text/plain")?.trim() ?? "";
+            const selection = view.state.selection;
+            if (
+              selection instanceof TextSelection &&
+              !selection.empty &&
+              selection.$from.parent.type !== nativeSchema.nodes.code_block &&
+              selection.$to.parent.type !== nativeSchema.nodes.code_block &&
+              /^https?:\/\/\S+$/i.test(pastedText)
+            ) {
+              try {
+                new URL(pastedText);
+                event.preventDefault();
+                view.dispatch(
+                  view.state.tr
+                    .addMark(
+                      selection.from,
+                      selection.to,
+                      nativeSchema.marks.link.create({ href: pastedText }),
+                    )
+                    .scrollIntoView(),
+                );
+                return true;
+              } catch {
+                return false;
+              }
+            }
+            return false;
+          }
           event.preventDefault();
           const selection = this.selection;
           const target: PasteTarget = {
@@ -799,7 +1065,10 @@ export class NativeEditor extends NativeDocumentModel {
         target.anchor.status = "detached";
     }
     this.editor.updateState(this.state);
-    if (update.docChanged) this.requestMeasure();
+    if (update.docChanged) {
+      this.requestMeasure();
+      window.document.dispatchEvent(new Event("inknb-annotations-layout"));
+    }
     this.session.committed();
     return update;
   }

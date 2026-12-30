@@ -13,6 +13,8 @@ const stackGap = 8;
 const bottomGap = 8;
 
 function elementSelector(element: HTMLElement): string {
+  const identity = element.dataset.nativeIdentity;
+  if (identity) return `[data-native-identity="${CSS.escape(identity)}"]`;
   const path: string[] = [];
   for (let node: Element | null = element; node; node = node.parentElement) {
     const position = node.parentElement

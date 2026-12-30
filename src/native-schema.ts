@@ -187,6 +187,7 @@ let marks = markdownSchema.spec.marks;
 marks.forEach((name, specification) => {
   marks = marks.update(name, {
     ...specification,
+    ...(name === "code" ? { inclusive: false } : {}),
     attrs: {
       ...specification.attrs,
       prefix: { default: null },

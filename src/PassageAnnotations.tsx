@@ -737,10 +737,15 @@ const PassageAnnotation = memo(function PassageAnnotation({
         ? sourceRange.getBoundingClientRect()
         : undefined;
       if (source.kind === "document" && session.surface) {
-        sourceElement = session.surface.passageElement(
-          source.liveAnchor ?? source.anchor,
-        );
-        bounds = session.surface.anchorBounds(source.liveAnchor ?? source.anchor);
+        const anchor = source.liveAnchor ?? source.anchor;
+        const textLength = session.getSnapshot().text.length;
+        if (anchor.status === "attached" && anchor.from >= 0 && anchor.to <= textLength) {
+          sourceElement = session.surface.passageElement(anchor);
+          bounds = session.surface.anchorBounds(anchor);
+        } else {
+          sourceElement = null;
+          bounds = undefined;
+        }
       }
       if (!bounds && source.kind === "message") {
         const element = document.querySelector(
@@ -951,7 +956,13 @@ const PassageAnnotation = memo(function PassageAnnotation({
                     session.update({ drafts });
                     session.view?.refresh();
                     requestAnimationFrame(() => grip.current?.focus({ preventScroll: true }));
-                  } else dismiss(true);
+                  } else if (work || draft.content.trim()) {
+                    if (document.activeElement instanceof HTMLElement)
+                      document.activeElement.blur();
+                    session.surface?.focus();
+                  } else {
+                    dismiss(true);
+                  }
                 }
                 if (command === "annotation.edit" && annotation.completed) edit();
                 if (command === "annotation.send") {
