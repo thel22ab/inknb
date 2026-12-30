@@ -6,6 +6,7 @@
   {"id": "open","label": "Open document","scope": "application","defaults": ["Mod+KeyO"]},
   {"id": "save","label": "Save document","scope": "application","defaults": ["Mod+KeyS"]},
   {"id": "save-as","label": "Save document as","scope": "application","defaults": ["Mod+Shift+KeyS"]},
+  {"id": "export-pdf","label": "Export as PDF","scope": "application","defaults": ["Mod+Shift+KeyE"]},
   {"id": "back","label": "Go back","scope": "application","defaults": ["Mod+BracketLeft"]},
   {"id": "forward","label": "Go forward","scope": "application","defaults": ["Mod+BracketRight"]},
   {"id": "activity","label": "Notifications","scope": "application","defaults": ["Mod+Shift+KeyK"]},

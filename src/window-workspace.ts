@@ -523,6 +523,10 @@ class WindowWorkspace implements DocumentHost {
       await invoke("editing_action", { action: command });
       return;
     }
+    if (command === "export-pdf") {
+      if (this.active) window.dispatchEvent(new Event("inknb-export-pdf"));
+      return;
+    }
     if (command === "window-close") return this.close();
     if (command === "new") return this.newDocument();
     if (command === "open") return this.openDocument();

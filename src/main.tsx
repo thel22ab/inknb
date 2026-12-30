@@ -37,6 +37,7 @@ import LinkedResources from "./LinkedResources";
 import IconButton from "./IconButton";
 import CommandPalette from "./CommandPalette";
 import LinkEditor from "./LinkEditor";
+import PdfExportDialog from "./PdfExportDialog";
 import PassageAnnotations from "./PassageAnnotations";
 import LinkPreview from "./LinkPreview";
 import ImageViewer from "./ImageViewer";
@@ -343,6 +344,7 @@ function App() {
         </div>}
         <CommandPalette session={workspace.active} />
         <LinkEditor />
+        <PdfExportDialog />
         <DecisionsPanel open={library.commandSurface === "decisions"} onOpenChange={open => workspace.update({ commandSurface: open ? "decisions" : null })} />
         <ActivityCenter />
         {!library.activeId && (

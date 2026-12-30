@@ -1,0 +1,252 @@
+.pdf-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.pdf-export-label {
+  font: var(--weight-medium) var(--label-size)/var(--label-line-height) var(--interface-font);
+  color: var(--muted);
+}
+.pdf-theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.pdf-theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--feedback) ease, background var(--feedback) ease;
+}
+.pdf-theme-card:hover {
+  background: var(--hover);
+}
+.pdf-theme-card[data-selected] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.pdf-theme-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  font-family: var(--writing-font);
+}
+.pdf-theme-preview-light {
+  background: #fdfcf8;
+  color: #2d3443;
+  border-color: #e8e6df;
+}
+.pdf-theme-preview-dark {
+  background: #272d3b;
+  color: #e2e6f0;
+  border-color: #343c4a;
+}
+.pdf-preview-heading {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.pdf-preview-line {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.28;
+}
+.pdf-preview-line.short {
+  width: 68%;
+}
+.pdf-theme-name {
+  font: var(--weight-medium) var(--text-body-size)/var(--text-body-height) var(--interface-font);
+  padding-inline: 2px;
+}
+.pdf-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-start: var(--space-4);
+}
+.pdf-export-actions .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pdf-export-actions .pdf-export-primary {
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+.pdf-export-actions .text-button[data-disabled] {
+  opacity: 0.55;
+}
+
+@page {
+  size: auto;
+  margin: 18mm 18mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: var(--surface) !important;
+    color: var(--ink) !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #root,
+  .library-shell,
+  .document-stack,
+  .app,
+  .workspace,
+  .document-canvas,
+  .document-body,
+  .document-surface-container,
+  .writing-region,
+  .editor-host {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: var(--surface) !important;
+    transform: none !important;
+    container-type: normal !important;
+  }
+
+  .library-sidebar,
+  .library-resizer,
+  .library-reveal,
+  .writing-window-drag,
+  .document-toolbar,
+  .titlebar,
+  .statusbar,
+  .asides-pane,
+  .asides-resizer,
+  .aside-layout-resizer,
+  .document-outline,
+  .activity-center,
+  .document-history,
+  .native-find,
+  .native-caret,
+  .native-region-highlight,
+  .native-table-actions,
+  .selection-comment-pill,
+  .inline-suggestion-host,
+  .table-suggestion-host,
+  .empty-hint,
+  .panel-backdrop,
+  .panel-modal,
+  [role="tooltip"],
+  [role="dialog"],
+  .react-aria-ModalOverlay {
+    display: none !important;
+  }
+
+  .editor-host .native-content {
+    width: 100% !important;
+    max-width: var(--writing-width) !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    caret-color: transparent !important;
+    color: var(--ink) !important;
+    background: transparent !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .native-content * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .native-content .annotated-passage,
+  .native-content .native-search-match,
+  .native-content .aside-object-anchor.annotated-passage > .tableWrapper,
+  .native-content .aside-object-anchor.passage-focused > .tableWrapper {
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .native-content .aside-anchor {
+    text-decoration: none !important;
+  }
+
+  .native-content .native-cell-focused {
+    box-shadow: none !important;
+  }
+
+  .native-content .ProseMirror-selectednode,
+  .native-content img.ProseMirror-selectednode,
+  .native-content .native-table.ProseMirror-selectednode > .tableWrapper,
+  .native-equation:focus-within {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+
+  .native-content p {
+    orphans: 3;
+    widows: 3;
+  }
+
+  .native-content pre,
+  .native-content blockquote,
+  .native-content img,
+  .native-content svg,
+  .native-content .native-equation-block,
+  .native-content tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .native-content thead {
+    display: table-header-group;
+  }
+
+  .native-content img,
+  .native-content svg {
+    max-width: 100% !important;
+    height: auto;
+  }
+
+  .native-content .native-table,
+  .native-content .native-table:not(:is(td, th, li, blockquote) .native-table) {
+    position: static !important;
+    left: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .native-content .tableWrapper {
+    overflow: visible !important;
+    max-width: 100% !important;
+  }
+
+  .native-content table {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: auto !important;
+  }
+}

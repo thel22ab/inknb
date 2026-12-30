@@ -26,6 +26,7 @@ mod keyboard;
 #[cfg(target_os = "macos")]
 mod mac_notifications;
 mod images;
+mod pdf_export;
 mod preview_window;
 mod space_windows;
 mod window_chrome;
@@ -1878,6 +1879,8 @@ fn main() {
             preview_assets,
             images::image_copy,
             images::image_export,
+            pdf_export::export_pdf,
+            pdf_export::print_document,
             open_reference,
             link_preview,
             editing_action,
@@ -1898,6 +1901,8 @@ fn main() {
             let save = MenuItem::with_id(app, "save", "Save", true, None::<&str>)?;
             let save_as =
                 MenuItem::with_id(app, "save-as", "Save As…", true, None::<&str>)?;
+            let export_pdf =
+                MenuItem::with_id(app, "export-pdf", "Export as PDF…", true, None::<&str>)?;
             let comment =
                 MenuItem::with_id(app, "comment", "Add aside", true, None::<&str>)?;
             let focus =
@@ -1921,7 +1926,8 @@ fn main() {
                 )?)
                 .build()?;
             let file = SubmenuBuilder::new(app, "File")
-                .items(&[&new, &open, &save, &save_as])
+                .items(&[&new, &open, &save, &save_as, &export_pdf])
+                .separator()
                 .item(&MenuItem::with_id(app, "window-close", "Close Window", true, None::<&str>)?)
                 .item(&MenuItem::with_id(app, "preview", "Open Published Output", true, None::<&str>)?)
                 .build()?;

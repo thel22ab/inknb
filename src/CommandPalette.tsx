@@ -68,6 +68,7 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
       { id: "find", label: "Find in document…" },
       { id: "save", label: "Save document" },
       { id: "save-as", label: "Save document as…" },
+      { id: "export-pdf", label: "Export as PDF / Print…" },
       ...(state.metadata.page ? [{ id: "page", label: state.pageVisible ? "Show prose" : "Show document page" }] : []),
       ...(state.metadata.preview || state.metadata.previewLastGood ? [{ id: "preview", label: "Open published output" }] : []),
     ] : []),
