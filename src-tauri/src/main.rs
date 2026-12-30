@@ -1936,6 +1936,7 @@ fn main() {
                 .separator()
                 .item(&MenuItem::with_id(app, "find", "Find…", true, None::<&str>)?)
                 .item(&comment)
+                .item(&MenuItem::with_id(app, "comment-selection", "Comment on Selection", true, None::<&str>)?)
                 .item(&MenuItem::with_id(app, "selection-comment", "Send Selection as Aside", true, None::<&str>)?)
                 .item(&MenuItem::with_id(app, "comment-document", "Add file aside", true, None::<&str>)?)
                 .item(&MenuItem::with_id(app, "comment-region", "Comment on Region…", true, None::<&str>)?)

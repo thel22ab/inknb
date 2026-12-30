@@ -10,6 +10,7 @@
   {"id": "forward","label": "Go forward","scope": "application","defaults": ["Mod+BracketRight"]},
   {"id": "activity","label": "Notifications","scope": "application","defaults": ["Mod+Shift+KeyK"]},
   {"id": "comment","label": "Add aside","scope": "application","defaults": ["Mod+Shift+KeyA"]},
+  {"id": "comment-selection","label": "Comment on selection","scope": "application","defaults": ["Mod+KeyL"],"repeat": false},
   {"id": "comment-document","label": "Add file aside","scope": "application","defaults": ["Mod+Alt+KeyA"]},
   {"id": "selection-comment","label": "Send selection as aside","scope": "application","defaults": ["Mod+Shift+Enter"],"repeat": false},
   {"id": "comment-region","label": "Comment on region","scope": "application","defaults": []},

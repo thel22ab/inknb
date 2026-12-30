@@ -511,6 +511,14 @@ export class WindowDocument extends DocumentReader {
       if (!state.pageVisible || !state.metadata.page) this.view?.format(command);
       return;
     }
+    if (command === "comment-selection") {
+      window.dispatchEvent(
+        new CustomEvent("inknb-comment-selection", {
+          detail: { documentId: this.getSnapshot().metadata.documentId },
+        }),
+      );
+      return;
+    }
     if (command === "selection-comment") {
       if (this.sendingSelection) return;
       const model = this.model;

@@ -1,14 +1,60 @@
+.selection-comment-pill {
+  position: absolute;
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--elevation-card);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.selection-comment-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-small-height);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--ink);
+  font: var(--weight-medium) var(--text-body-size)/var(--text-body-height) var(--interface-font);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--feedback);
+}
+.selection-comment-button:hover {
+  background: var(--hover);
+}
+.selection-comment-button:active {
+  background: var(--line-soft);
+}
+.selection-comment-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.selection-comment-shortcut {
+  color: var(--muted);
+  font: var(--text-body-size)/var(--text-body-height) var(--interface-font);
+}
 .passage-annotation {
   position: absolute;
   z-index: 45;
-  width: min(280px, calc(100vw - var(--space-4)));
+  width: min(360px, calc(100vw - var(--space-4)));
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--annotation-edge);
-  border-radius: var(--radius-control);
+  border-radius: 8px;
   background: var(--material-annotation);
   box-shadow: var(--elevation-card);
   color: var(--ink);
   font: var(--text-body-size)/var(--text-body-height) var(--interface-font);
+  transition: border-color var(--feedback);
+}
+.passage-annotation:focus-within {
+  border-color: color-mix(in srgb, var(--annotation-edge) 55%, var(--ink));
 }
 .annotation-announcement {
   position: absolute;
@@ -19,14 +65,9 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.annotation-scroll-space::after {
-  content: "";
-  display: block;
-  height: var(--annotation-scroll-space);
-}
 .passage-annotation[data-completed="true"] {
   width: auto;
-  max-width: min(280px, calc(100vw - var(--space-4)));
+  max-width: min(360px, calc(100vw - var(--space-4)));
 }
 .passage-annotation-row {
   display: flex;
@@ -58,6 +99,9 @@
   background: transparent;
   color: inherit;
   font: inherit;
+}
+.passage-annotation textarea::placeholder {
+  color: var(--placeholder);
 }
 .passage-annotation textarea:is(:focus-visible, [data-focus-visible]) {
   outline: none;
@@ -117,23 +161,29 @@
 .composer[data-annotation-drop] {
   background: var(--accent-wash);
 }
+.annotation-draft-highlight {
+  background: var(--selection);
+  color: inherit;
+  border-radius: 2px;
+}
 ::highlight(inknb-reference) {
   background: var(--passage-focus);
   color: var(--ink);
 }
 ::highlight(inknb-annotation) {
-  background: var(--passage-highlight);
+  background: var(--selection);
   color: var(--ink);
 }
 @media (forced-colors: active) {
-  .passage-annotation:focus-within {
+  .passage-annotation:focus-within,
+  .selection-comment-pill {
     outline: 1px solid Highlight;
   }
 }
 
 .passage-annotation .annotation-token {
   min-height: 1lh;
-  max-width: min(272px, calc(100vw - var(--space-8)));
+  max-width: min(352px, calc(100vw - var(--space-8)));
   padding: 0;
   text-align: start;
   overflow-wrap: anywhere;

@@ -54,6 +54,7 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
     { id: "decisions", label: "Decisions" },
     ...(state ? [
       ...formattingEntries.map(entry => ({ id: entry.id, label: entry.label, disabled: !session?.view || Boolean(state.pageVisible && state.metadata.page) || !formattingCommands[entry.id](session.view.editor.state) })),
+      { id: "comment-selection", label: "Comment on selection" },
       { id: "comment", label: "Add aside" },
       { id: "asides", label: state.asidesOpen && !state.focus ? "Hide asides" : "Show asides" },
       { id: "review", label: `Review suggestions${proposals.length ? ` (${proposals.length})` : ""}`, disabled: !proposals.length },

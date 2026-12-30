@@ -128,6 +128,7 @@ export class NativeEditor extends NativeDocumentModel {
   private findCount: HTMLSpanElement;
   private findRanges: { from: number; to: number }[] = [];
   private focusedAside: string | null = null;
+  private activeAnnotationDraft: string | null = null;
   private destroyed = false;
   private refreshPending = false;
   readonly tableReview = new TableSuggestionReview(
@@ -146,6 +147,12 @@ export class NativeEditor extends NativeDocumentModel {
   private geometryObserver: ResizeObserver;
   private onAsideFocus = (event: Event) => {
     this.focusedAside = (event as CustomEvent<{ id: string | null }>).detail.id;
+    this.refresh();
+  };
+  private onActiveAnnotationDraft = (event: Event) => {
+    const key = (event as CustomEvent<{ key: string | null }>).detail.key;
+    if (key === this.activeAnnotationDraft) return;
+    this.activeAnnotationDraft = key;
     this.refresh();
   };
   private objectScrollFrame = 0;
@@ -278,6 +285,21 @@ export class NativeEditor extends NativeDocumentModel {
             const from = documentPosition(this.projection, anchor.from);
             const to = documentPosition(this.projection, anchor.to, -1);
             if (to > from) ranges.push(...passageDecorations(state.doc, from, to, { class: "annotated-passage", "data-annotation-id": annotation.id }));
+          }
+          for (const [key, draft] of Object.entries(current.drafts)) {
+            const source = draft.annotation?.source;
+            if (!source || source.kind !== "document") continue;
+            if (
+              !draft.content.trim() &&
+              !draft.annotation?.completed &&
+              key !== this.activeAnnotationDraft
+            )
+              continue;
+            const anchor = source.liveAnchor ?? source.anchor;
+            if (anchor.status !== "attached" || anchor.to > this.projection.text.length) continue;
+            const from = documentPosition(this.projection, anchor.from);
+            const to = documentPosition(this.projection, anchor.to, -1);
+            if (to > from) ranges.push(...passageDecorations(state.doc, from, to, { class: "annotation-draft-highlight", "data-annotation-draft": key }));
           }
           if (!current.focus) for (const decision of current.metadata.decisions) {
             const anchor = this.anchors[decision.id] ?? decision.anchor;
@@ -662,6 +684,10 @@ export class NativeEditor extends NativeDocumentModel {
     this.focusHost = this.dom.closest<HTMLElement>(".document-body");
     if (this.focusHost) this.geometryObserver.observe(this.focusHost);
     this.focusHost?.addEventListener("inknb-aside-focus", this.onAsideFocus);
+    this.focusHost?.addEventListener(
+      "inknb-active-annotation-draft",
+      this.onActiveAnnotationDraft,
+    );
     this.state = this.editor.state;
     session.view = this;
     session.update({
@@ -1020,17 +1046,23 @@ export class NativeEditor extends NativeDocumentModel {
     return this.editor.coordsAtPos(documentPosition(this.projection, position));
   }
   passageElement(anchor: Anchor): HTMLElement {
-    const position = documentPosition(this.projection, anchor.from);
+    const startPosition = documentPosition(this.projection, anchor.from);
+    const endPosition = Math.max(
+      startPosition,
+      documentPosition(this.projection, anchor.to, -1),
+    );
     const selection = selectionForRange(
       this.editor.state.doc,
-      position,
-      Math.max(position, documentPosition(this.projection, anchor.to, -1)),
+      startPosition,
+      endPosition,
     );
     if (selection instanceof NodeSelection) {
       const element = this.editor.nodeDOM(selection.from);
       if (element instanceof HTMLElement) return element;
     }
-    const resolved = this.editor.state.doc.resolve(position);
+    const targetPosition =
+      endPosition > startPosition ? endPosition - 1 : startPosition;
+    const resolved = this.editor.state.doc.resolve(targetPosition);
     for (let depth = resolved.depth; depth > 0; depth -= 1) {
       const node = this.editor.nodeDOM(resolved.before(depth));
       if (node instanceof HTMLElement) return node;
@@ -1162,6 +1194,10 @@ export class NativeEditor extends NativeDocumentModel {
     this.dom.closest(".document-canvas")?.removeEventListener("pointerdown", this.onGutterPointerDown);
     this.regionHighlight.remove();
     this.focusHost?.removeEventListener("inknb-aside-focus", this.onAsideFocus);
+    this.focusHost?.removeEventListener(
+      "inknb-active-annotation-draft",
+      this.onActiveAnnotationDraft,
+    );
     this.findDialog.remove();
     this.editor.destroy();
   }
