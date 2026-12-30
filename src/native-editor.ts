@@ -366,6 +366,15 @@ export class NativeEditor extends NativeDocumentModel {
     });
     MathfieldElement.soundsDirectory = null;
     MathfieldElement.fontsDirectory = null;
+    const exitListOnBackspace: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection) || !selection.empty) return false;
+      const { $from } = selection;
+      if ($from.parentOffset !== 0 || $from.depth < 2) return false;
+      if ($from.node(-1).type !== nativeSchema.nodes.list_item || $from.index(-1) !== 0)
+        return false;
+      return liftListItem(nativeSchema.nodes.list_item)(state, dispatch);
+    };
     const shortcuts = new ShortcutResolver();
     this.editor = new EditorView(host, {
       handleKeyDown: (view, event) => shortcuts.handle(event, session.getSnapshot().preferences, "editor", identity => {
@@ -380,6 +389,7 @@ export class NativeEditor extends NativeDocumentModel {
       state: this.state.reconfigure({
         plugins: [
           ...this.state.plugins,
+          keymap({ Backspace: exitListOnBackspace }),
           keymap(baseKeymap),
           gapCursor(),
           tableEditing({ allowTableNodeSelection: true }),
