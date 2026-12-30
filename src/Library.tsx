@@ -4,7 +4,7 @@ import { ActivityButton } from "./ActivityCenter";
 import IconButton from "./IconButton";
 import LibrarySelection from "./LibrarySelection";
 import { useRef, useState, useSyncExternalStore } from "react";
-import type { MouseEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import {
   Button,
   DropIndicator,
@@ -41,6 +41,17 @@ function documentContextMenu(
       },
     ],
   }).catch((error) => workspace.fail(error));
+}
+
+function isolateRenameInputKeyDown(event: KeyboardEvent<HTMLElement>) {
+  if (
+    event.target instanceof HTMLElement &&
+    event.target.closest(".document-rename") &&
+    event.key !== "Enter" &&
+    event.key !== "Escape"
+  ) {
+    event.stopPropagation();
+  }
 }
 
 function DocumentRow({
@@ -426,7 +437,10 @@ export default function Library({
         {pinned.length > 0 && (
           <section aria-label="Pinned writing">
             <div className="library-section-label">Pinned</div>
-            <div className="library-document-list">
+            <div
+              className="library-document-list"
+              onKeyDownCapture={isolateRenameInputKeyDown}
+            >
               <LibrarySelection />
               <Tree
                 aria-label="Pinned writing"
@@ -483,7 +497,10 @@ export default function Library({
                 <Plus size={13} />
               </Button>
           </div>
-          <div className="library-document-list">
+          <div
+            className="library-document-list"
+            onKeyDownCapture={isolateRenameInputKeyDown}
+          >
             <LibrarySelection />
             <Tree
               aria-label="Writing"
