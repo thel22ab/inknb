@@ -43,6 +43,7 @@ import { asideVisible, asideExpanded } from "./aside-state";
 import { SessionContext } from "./use-session";
 import { focusAside } from "./aside-focus";
 import { LinkGesture, linkMarkView } from "./link-gesture";
+import { nativeCaretPlugin } from "./native-caret";
 import { suggestionMarkers, openSuggestion } from "./suggestion-markers";
 import { currentSuggestions, visibleSuggestions } from "./suggestions";
 import { InlineSuggestion } from "./DocumentReview";
@@ -634,6 +635,7 @@ export class NativeEditor extends NativeDocumentModel {
           keymap(baseKeymap),
           markdownInputRules(),
           gapCursor(),
+          nativeCaretPlugin(host),
           decorations,
         ],
       }),

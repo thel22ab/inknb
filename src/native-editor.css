@@ -225,8 +225,40 @@
 .native-content[data-selection-kind="object"] ::selection {
   background: transparent;
 }
-.native-content.ProseMirror-hideselection {
+.native-content.ProseMirror-hideselection,
+.native-content[data-custom-caret="true"] {
   caret-color: transparent;
+}
+.native-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 2;
+  animation: native-caret-blink 1.06s steps(1, end) infinite;
+}
+.native-caret[data-moving="true"] {
+  animation: none;
+  opacity: 1;
+}
+@keyframes native-caret-blink {
+  0%, 50% {
+    opacity: 1;
+  }
+  50.01%, 100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .native-caret {
+    animation: none;
+    opacity: 1;
+  }
 }
 .toolbar .connection-status {
   min-width: 30px;
@@ -298,7 +330,8 @@
   z-index: 1;
 }
 :root[data-document-capture] [role="tooltip"],
-:root[data-document-capture] .native-region-highlight {
+:root[data-document-capture] .native-region-highlight,
+:root[data-document-capture] .native-caret {
   display: none;
 }
 :root[data-document-capture] .annotated-passage {
