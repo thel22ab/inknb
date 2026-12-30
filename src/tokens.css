@@ -52,6 +52,7 @@
   --reading-heading-before: 1.6em;
   --reading-heading-after: 0.45em;
   --reading-heading-stack-gap: 0.65em;
+  --reading-heading-print-overlap: -6rem;
   --panel-inset: var(--space-4);
   --panel-width: 360px;
   --panel-width-wide: 440px;

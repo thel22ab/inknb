@@ -76,9 +76,10 @@ export default function PdfExportDialog() {
         await nextFrame();
         await nextFrame();
         if (mode === "pdf" && destination) {
-          await invoke<boolean>("export_pdf", { path: destination });
+          const exported = await invoke<boolean>("export_pdf", { path: destination, dark: theme === "dark" });
+          if (!exported) throw new Error("The PDF could not be exported.");
         } else {
-          await invoke<boolean>("print_document");
+          await invoke<boolean>("print_document", { dark: theme === "dark" });
         }
       } finally {
         if (previousTheme === undefined) {

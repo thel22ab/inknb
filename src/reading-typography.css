@@ -44,5 +44,13 @@
   :is(.native-content, .response-content) :is(h1, h2, h3, h4, h5, h6) {
     break-after: avoid;
     page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  :is(.native-content, .response-content) :is(h1, h2, h3, h4, h5, h6)::after {
+    content: "";
+    display: block;
+    height: calc(-1 * var(--reading-heading-print-overlap));
+    margin-block-end: var(--reading-heading-print-overlap);
   }
 }

@@ -91,11 +91,6 @@
   opacity: 0.55;
 }
 
-@page {
-  size: auto;
-  margin: 18mm 18mm;
-}
-
 @media print {
   html,
   body {
@@ -111,10 +106,12 @@
   #root,
   .library-shell,
   .document-stack,
+  .document-container:not([hidden]),
   .app,
   .workspace,
   .document-canvas,
   .document-body,
+  .document-scroll,
   .document-surface-container,
   .writing-region,
   .editor-host {
@@ -134,6 +131,12 @@
     container-type: normal !important;
   }
 
+  body > :not(#root),
+  .library-shell > :not(.document-stack),
+  .document-stack > :not(.document-container),
+  .app > :not(.document-body),
+  .document-body > :not(.document-scroll),
+  .workspace > :not(.writing-region),
   .library-sidebar,
   .library-resizer,
   .library-reveal,

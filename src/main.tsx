@@ -185,6 +185,7 @@ function App() {
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
+      if (document.documentElement.dataset.pdfExport) return;
       document.documentElement.dataset.theme =
         library.preferences.appearance === "system"
           ? media.matches

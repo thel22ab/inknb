@@ -3,14 +3,71 @@ mod macos {
     use objc2::{
         define_class, msg_send,
         rc::Retained,
-        runtime::{AnyClass, AnyObject, Bool},
+        runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
         sel, AnyThread, DefinedClass,
     };
-    use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::WKWebView;
     use std::ffi::c_void;
     use std::sync::Mutex;
     use tokio::sync::oneshot;
+
+    const PAGE_MARGIN: f64 = 18.0 * 72.0 / 25.4;
+
+    unsafe fn paint_page(view: &AnyObject, size: NSSize, red: f64, green: f64, blue: f64) {
+        let (Some(color_class), Some(path_class)) =
+            (AnyClass::get(c"NSColor"), AnyClass::get(c"NSBezierPath"))
+        else {
+            return;
+        };
+        unsafe {
+            let original: NSRect = msg_send![view, frame];
+            let page = NSRect::new(NSPoint::new(0.0, 0.0), size);
+            let color: *mut AnyObject = msg_send![
+                color_class,
+                colorWithSRGBRed: red / 255.0,
+                green: green / 255.0,
+                blue: blue / 255.0,
+                alpha: 1.0_f64
+            ];
+            let _: () = msg_send![view, setFrame: page];
+            let _: () = msg_send![color, setFill];
+            let _: () = msg_send![path_class, fillRect: page];
+            let _: () = msg_send![view, setFrame: original];
+        }
+    }
+
+    unsafe extern "C-unwind" fn paint_light_page(view: &AnyObject, _selector: Sel, size: NSSize) {
+        unsafe { paint_page(view, size, 253.0, 252.0, 248.0) }
+    }
+
+    unsafe extern "C-unwind" fn paint_dark_page(view: &AnyObject, _selector: Sel, size: NSSize) {
+        unsafe { paint_page(view, size, 39.0, 45.0, 59.0) }
+    }
+
+    unsafe fn paint_page_margins(view: &AnyObject, dark: bool) -> Result<(), String> {
+        let name = if dark {
+            c"InknbDarkPrintView"
+        } else {
+            c"InknbLightPrintView"
+        };
+        let class = match AnyClass::get(name) {
+            Some(class) => class,
+            None => {
+                let mut builder = ClassBuilder::new(name, view.class())
+                    .ok_or("Could not prepare the PDF page background.")?;
+                let paint = if dark {
+                    paint_dark_page as unsafe extern "C-unwind" fn(_, _, _)
+                } else {
+                    paint_light_page as unsafe extern "C-unwind" fn(_, _, _)
+                };
+                unsafe { builder.add_method(sel!(drawPageBorderWithSize:), paint) };
+                builder.register()
+            }
+        };
+        unsafe { AnyObject::set_class(view, class) };
+        Ok(())
+    }
 
     define_class!(
         #[unsafe(super(NSObject))]
@@ -42,6 +99,7 @@ mod macos {
     pub async fn run_print_operation(
         window: tauri::WebviewWindow,
         save_path: Option<String>,
+        dark: bool,
     ) -> Result<bool, String> {
         let (sender, receiver) = oneshot::channel::<Result<bool, String>>();
         let sender = Mutex::new(Some(sender));
@@ -111,10 +169,10 @@ mod macos {
                         }
                     }
 
-                    let _: () = msg_send![&*print_info, setTopMargin: 0.0_f64];
-                    let _: () = msg_send![&*print_info, setBottomMargin: 0.0_f64];
-                    let _: () = msg_send![&*print_info, setLeftMargin: 0.0_f64];
-                    let _: () = msg_send![&*print_info, setRightMargin: 0.0_f64];
+                    let _: () = msg_send![&*print_info, setTopMargin: PAGE_MARGIN];
+                    let _: () = msg_send![&*print_info, setBottomMargin: PAGE_MARGIN];
+                    let _: () = msg_send![&*print_info, setLeftMargin: PAGE_MARGIN];
+                    let _: () = msg_send![&*print_info, setRightMargin: PAGE_MARGIN];
                     let _: () = msg_send![&*print_info, setHorizontalPagination: 1_isize];
                     let _: () = msg_send![&*print_info, setVerticalPagination: 0_isize];
                     let _: () = msg_send![&*print_info, setVerticallyCentered: Bool::NO];
@@ -126,6 +184,16 @@ mod macos {
                         fail("Could not start macOS print operation.");
                         return;
                     };
+
+                    let print_view: *mut AnyObject = msg_send![&*operation, view];
+                    let Some(print_view) = print_view.as_ref() else {
+                        fail("Could not prepare the document for printing.");
+                        return;
+                    };
+                    if let Err(message) = paint_page_margins(print_view, dark) {
+                        fail(&message);
+                        return;
+                    }
 
                     let show_panel = Bool::new(save_path.is_none());
                     let _: () = msg_send![&*operation, setShowsPrintPanel: show_panel];
@@ -155,27 +223,31 @@ mod macos {
 }
 
 #[tauri::command]
-pub async fn export_pdf(window: tauri::WebviewWindow, path: String) -> Result<bool, String> {
+pub async fn export_pdf(
+    window: tauri::WebviewWindow,
+    path: String,
+    dark: bool,
+) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
-        macos::run_print_operation(window, Some(path)).await
+        macos::run_print_operation(window, Some(path), dark).await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, path);
+        let _ = (window, path, dark);
         Err("PDF export is only supported on macOS.".into())
     }
 }
 
 #[tauri::command]
-pub async fn print_document(window: tauri::WebviewWindow) -> Result<bool, String> {
+pub async fn print_document(window: tauri::WebviewWindow, dark: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
-        macos::run_print_operation(window, None).await
+        macos::run_print_operation(window, None, dark).await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = window;
+        let _ = (window, dark);
         Err("Printing is only supported on macOS.".into())
     }
 }
