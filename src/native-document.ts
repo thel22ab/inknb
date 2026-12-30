@@ -185,6 +185,33 @@ export function projectDocument(document: DocumentNode): SourceProjection {
   return projection;
 }
 
+const storedNodeSchema = z.object({
+  type: z.string(),
+  attrs: z.record(z.string(), z.unknown()).optional(),
+  content: z.array(z.unknown()).optional(),
+});
+
+export function needsReimport(stored: NativeDocument): boolean {
+  const outdated = (value: unknown): boolean => {
+    const node = storedNodeSchema.parse(value);
+    if (
+      (node.type === "bullet_list" || node.type === "ordered_list") &&
+      !node.content?.length
+    )
+      return true;
+    if (
+      stored.format === "markdown" &&
+      node.type === "source_object" &&
+      /<u>/i.test(String(node.attrs?.original)) &&
+      importMarkdown(String(node.attrs?.original)).firstChild?.type.name !==
+        "source_object"
+    )
+      return true;
+    return node.content?.some(outdated) ?? false;
+  };
+  return outdated(stored.content);
+}
+
 export function restoreDocument(
   source: string,
   path: string | null,
@@ -195,19 +222,22 @@ export function restoreDocument(
   if (!saved.success || saved.data.source !== source)
     return importDocument(source, format);
   let document = nativeSchema.nodeFromJSON(saved.data.content);
-  document.check();
   if (document.attrs.format !== format)
     throw Error("The saved document format does not match its native content.");
-  if (projectDocument(document).text !== source)
+  const reimport = needsReimport(saved.data);
+  if (!reimport) document.check();
+  if (!reimport && projectDocument(document).text !== source)
     throw Error(
       "The saved native document does not match its source projection.",
     );
   if (
+    reimport ||
     (format === "html" && saved.data.version === 1) ||
     (format === "latex" && saved.data.version < 3)
   ) {
     const imported = importDocument(source, format);
     if (
+      !reimport &&
       format === "html" &&
       contentRanges(document).text !== contentRanges(imported).text
     )

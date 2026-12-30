@@ -12,7 +12,7 @@ const processes = execFileSync("/bin/ps", ["-ax", "-o", "comm="], {
 });
 if (processes.split("\n").some((process) => process.trim() === executable))
   throw Error("Quit the verification instance before rebuilding it.");
-execFileSync(process.execPath, [path.join(root, "scripts/bundle.mjs")], {
+execFileSync(process.execPath, [path.join(root, "scripts/bundle.mjs"), "--no-install"], {
   cwd: root,
   stdio: "inherit",
 });

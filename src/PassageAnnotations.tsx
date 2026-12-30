@@ -3,6 +3,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import { captureAnchor } from "./domain";
+import type { AsideDraft } from "./images";
+import { draftSnapshot } from "./images";
 import type { PassageSource } from "./passage-reference";
 import { annotationTransferType, textRange } from "./passage-reference";
 import { annotationSpaceBelow } from "./annotation-layout";
@@ -616,12 +618,14 @@ const PassageAnnotation = memo(function PassageAnnotation({
   const [portalTarget, setPortalTarget] = useState<HTMLElement>(() => document.body);
   const [sending, setSending] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const [notice, setNotice] = useState("");
   const popup = useRef<HTMLDivElement>(null);
   const comment = useRef<HTMLTextAreaElement>(null);
   const grip = useRef<HTMLButtonElement>(null);
   const reserved = useRef<HTMLElement | null>(null);
   const shortcuts = useRef(new ShortcutResolver());
-  const clickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const insertion = useRef<{ destination: HTMLElement; id: string } | null>(null);
   const lastFocusedToken = useRef(0);
   const work = state.metadata.annotations.find(
     (annotation) => identity === `annotation:${annotation.id}`,
@@ -671,9 +675,44 @@ const PassageAnnotation = memo(function PassageAnnotation({
     return () => cancelAnimationFrame(frame);
   }, [focusToken, annotation?.completed, position.visibility]);
 
+  const notify = (message: string) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(message);
+    setAnnouncement(message);
+    noticeTimer.current = setTimeout(() => {
+      setNotice("");
+      setAnnouncement("");
+    }, 4000);
+  };
+
+  const addToReply = () => {
+    if (!annotation || sending) return;
+    insertion.current = null;
+    const destination = reply.current;
+    if (!destination?.isConnected || !destination.getClientRects().length) {
+      notify("Open a reply to add this comment. Double-click to edit.");
+      return;
+    }
+    const id = crypto.randomUUID();
+    const inserted = !destination.dispatchEvent(
+      new CustomEvent("inknb-insert-annotation", {
+        cancelable: true,
+        detail: {
+          id,
+          source: annotation.source,
+          comment: draft.content,
+          ...(work ? { annotationId: work.id } : {}),
+        },
+      }),
+    );
+    if (inserted) insertion.current = { destination, id };
+    notify(inserted ? "Added to your reply." : "Already in your reply.");
+  };
+
   const edit = () => {
     if (!annotation || sending) return;
-    clearTimeout(clickTimer.current);
+    clearTimeout(noticeTimer.current);
+    setNotice("");
     const current = session.getSnapshot();
     session.update({
       drafts: {
@@ -710,7 +749,7 @@ const PassageAnnotation = memo(function PassageAnnotation({
 
   useLayoutEffect(
     () => () => {
-      clearTimeout(clickTimer.current);
+      clearTimeout(noticeTimer.current);
       if (reserved.current) {
         annotationSpaceBelow(reserved.current, identity, 0);
         reserved.current = null;
@@ -906,22 +945,39 @@ const PassageAnnotation = memo(function PassageAnnotation({
   async function send() {
     if (sending || !draft?.content.trim()) return;
     setSending(true);
+    let committed: AsideDraft | null = null;
     try {
-      if (work && draft?.annotation && !draft.annotation.completed) {
+      if (work && draft.annotation && !draft.annotation.completed) {
+        const saved = session.getSnapshot().drafts[identity];
         await session.commitAnnotation(identity);
-        const current = session.getSnapshot();
-        session.update({
-          drafts: {
-            ...current.drafts,
-            [identity]: { ...draft, annotation: { ...draft.annotation, completed: true } },
-          },
-        });
+        const { drafts } = session.getSnapshot();
+        if (drafts[identity] || !saved?.annotation)
+          throw Error("This comment changed while it was being sent. Review it and send again.");
+        committed = { ...saved, annotation: { ...saved.annotation, completed: true } };
+        session.update({ drafts: { ...drafts, [identity]: committed } });
       }
       await session.sendAnnotation(identity);
       onClearSelection(identity);
       session.view?.refresh();
       setAnnouncement("Annotation sent in a new aside.");
     } catch (error) {
+      const { drafts, metadata } = session.getSnapshot();
+      if (committed?.annotation && draftSnapshot(drafts[identity]) === draftSnapshot(committed)) {
+        const saved = metadata.annotations.find((candidate) => candidate.id === work?.id);
+        const next = { ...drafts };
+        if (saved?.status === "open" && saved.comment === committed.content)
+          next[identity] = {
+            ...committed,
+            annotation: {
+              ...committed.annotation,
+              completed: false,
+              expectedComment: committed.content,
+            },
+          };
+        else delete next[identity];
+        session.update({ drafts: next });
+        session.view?.refresh();
+      }
       session.fail(error);
     } finally {
       setSending(false);
@@ -995,30 +1051,16 @@ const PassageAnnotation = memo(function PassageAnnotation({
                 }
                 onClick={(event) => {
                   event.currentTarget.focus({ preventScroll: true });
-                  clearTimeout(clickTimer.current);
-                  if (event.detail > 1) return;
-                  clickTimer.current = setTimeout(
-                    () => {
-                      const destination = reply.current;
-                      if (!destination?.isConnected || !destination.getClientRects().length)
-                        return;
-                      destination.dispatchEvent(
-                        new CustomEvent("inknb-insert-annotation", {
-                          detail: {
-                            source: annotation.source,
-                            comment: draft.content,
-                            ...(work ? { annotationId: work.id } : {}),
-                          },
-                        }),
-                      );
-                      setAnnouncement("Annotation added to your reply context.");
-                    },
-                    event.detail === 0 ? 0 : 500,
-                  );
+                  if (event.detail <= 1) addToReply();
                 }}
                 onDoubleClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
+                  const added = insertion.current;
+                  insertion.current = null;
+                  added?.destination.dispatchEvent(
+                    new CustomEvent("inknb-remove-annotation", { detail: added.id }),
+                  );
                   edit();
                 }}
                 onDragEnd={(event) => {
@@ -1034,7 +1076,6 @@ const PassageAnnotation = memo(function PassageAnnotation({
                       ...(work ? { annotationId: work.id } : {}),
                     }),
                   );
-                  clearTimeout(clickTimer.current);
                 }}
               >
                 {draft.content || annotation.source.quote}
@@ -1070,6 +1111,11 @@ const PassageAnnotation = memo(function PassageAnnotation({
               />
             )}
           </div>
+          {notice && (
+            <p className="annotation-notice" aria-hidden="true">
+              {notice}
+            </p>
+          )}
           <div className="annotation-footer">
             <CommentRecipients
               metadata={state.metadata}

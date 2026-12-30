@@ -9,6 +9,19 @@ import { nativeSchema } from "./native-schema";
 import { sourceDocument, sourceNode, sourceText } from "./native-source";
 import type { SourcePart } from "./native-source";
 
+function underlineTags(children: Nodes[]): Set<number> {
+  const opened: number[] = [];
+  const paired = new Set<number>();
+  children.forEach((child, index) => {
+    if (child.type !== "html") return;
+    if (/^<u>$/i.test(child.value)) opened.push(index);
+    if (!/^<\/u>$/i.test(child.value)) return;
+    const start = opened.pop();
+    if (start !== undefined) paired.add(start).add(index);
+  });
+  return paired;
+}
+
 export function importMarkdown(source: string): DocumentNode {
   const root = fromMarkdown(source, {
     extensions: [gfm(), math()],
@@ -17,6 +30,24 @@ export function importMarkdown(source: string): DocumentNode {
   const definitions = new Map<string, Definition>();
   for (const node of root.children)
     if (node.type === "definition") definitions.set(node.identifier, node);
+  const buildInline = (
+    children: Nodes[],
+    marks: readonly Mark[] = [],
+  ): SourcePart[] => {
+    const tags = underlineTags(children);
+    let depth = 0;
+    return children.flatMap((child, index) => {
+      if (tags.has(index)) {
+        depth += child.type === "html" && child.value.startsWith("</") ? -1 : 1;
+        return [];
+      }
+      return build(
+        child,
+        true,
+        depth ? nativeSchema.marks.underline.create().addToSet(marks) : marks,
+      );
+    });
+  };
   const build = (
     node: Nodes,
     inline = false,
@@ -24,11 +55,15 @@ export function importMarkdown(source: string): DocumentNode {
   ): SourcePart[] => {
     const from = node.position?.start.offset ?? 0;
     const to = node.position?.end.offset ?? from;
+    const tags =
+      node.type === "paragraph" ? underlineTags(node.children) : null;
     if (
       node.type === "paragraph" &&
       node.children.some(
-        (child) =>
-          child.type === "html" && /^<\/?[a-z][\w-]*\b/i.test(child.value),
+        (child, index) =>
+          child.type === "html" &&
+          !tags?.has(index) &&
+          /^<\/?[a-z][\w-]*\b/i.test(child.value),
       )
     )
       return [
@@ -78,9 +113,7 @@ export function importMarkdown(source: string): DocumentNode {
               : {}),
       };
       const mark = nativeSchema.marks[name].create(attributes);
-      return node.children.flatMap((child) =>
-        build(child, true, [...marks, mark]),
-      );
+      return buildInline(node.children, [...marks, mark]);
     }
     if (node.type === "inlineCode") {
       const delimiter = /^`+/.exec(source.slice(from, to))?.[0] ?? "`";
@@ -154,7 +187,7 @@ export function importMarkdown(source: string): DocumentNode {
         const cells = row.children.map((cell, columnIndex) => {
           const cellFrom = cell.position?.start.offset ?? from;
           const cellTo = cell.position?.end.offset ?? cellFrom;
-          const content = cell.children.flatMap((child) => build(child, true));
+          const content = buildInline(cell.children);
           const paragraph = sourceNode(
             "paragraph",
             {},
@@ -190,12 +223,14 @@ export function importMarkdown(source: string): DocumentNode {
       node.type === "list" ||
       node.type === "listItem"
     ) {
-      const content = node.children.flatMap((child) =>
-        build(child, node.type === "paragraph" || node.type === "heading"),
-      );
+      const content =
+        node.type === "paragraph" || node.type === "heading"
+          ? buildInline(node.children)
+          : node.children.flatMap((child) => build(child));
       if (
-        node.type === "listItem" &&
-        content[0]?.node.type.name !== "paragraph"
+        (node.type === "listItem" &&
+          content[0]?.node.type.name !== "paragraph") ||
+        (node.type === "blockquote" && !content.length)
       ) {
         const insertion = content[0]?.from ?? to;
         content.unshift(

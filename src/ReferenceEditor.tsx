@@ -3,6 +3,9 @@ import type { ClipboardEvent, RefObject } from "react";
 import { Schema, Fragment } from "prosemirror-model";
 import type { Node as DocumentNode } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
+import type { Command } from "prosemirror-state";
+import { baseKeymap, chainCommands } from "prosemirror-commands";
+import { keymap } from "prosemirror-keymap";
 import { EditorView } from "prosemirror-view";
 import { history, undo, redo, closeHistory } from "prosemirror-history";
 import { ShortcutResolver } from "./shortcuts";
@@ -62,6 +65,30 @@ const schema = new Schema({
       ],
     },
   },
+});
+
+const deleteLineBreak =
+  (direction: -1 | 1): Command =>
+  (state, dispatch) => {
+    const { empty, $from, from } = state.selection;
+    const neighbor = direction < 0 ? $from.nodeBefore : $from.nodeAfter;
+    if (!empty || neighbor?.type !== schema.nodes.hard_break) return false;
+    dispatch?.(
+      state.tr
+        .delete(Math.min(from, from + direction), Math.max(from, from + direction))
+        .scrollIntoView(),
+    );
+    return true;
+  };
+const deleteBackward = chainCommands(deleteLineBreak(-1), baseKeymap.Backspace);
+const deleteForward = chainCommands(deleteLineBreak(1), baseKeymap.Delete);
+const editingKeys = keymap({
+  ...baseKeymap,
+  Backspace: deleteBackward,
+  "Shift-Backspace": deleteBackward,
+  "Ctrl-h": deleteBackward,
+  Delete: deleteForward,
+  "Ctrl-d": deleteForward,
 });
 
 function documentFor(
@@ -142,22 +169,23 @@ export default function ReferenceEditor({
   current.current = { onChange, onSend, onClose, preferences };
   useLayoutEffect(() => {
     if (!host.current) return;
-    const insertAnnotation = (value: unknown) => {
+    const insertAnnotation = (value: unknown, id: string = crypto.randomUUID()): boolean => {
       const annotation = annotationTransferSchema.parse(value);
-      if (annotation.annotationId && view.state.doc.attrs.annotations.some((current: MessageAnnotation) => current.annotationId === annotation.annotationId)) { view.focus(); return; }
+      if (annotation.annotationId && view.state.doc.attrs.annotations.some((current: MessageAnnotation) => current.annotationId === annotation.annotationId)) { view.focus(); return false; }
       view.dispatch(
         closeHistory(view.state.tr).setDocAttribute("annotations", [
           ...view.state.doc.attrs.annotations,
-          { ...annotation, id: crypto.randomUUID() },
+          { ...annotation, id },
         ]),
       );
       view.focus();
+      return true;
     };
     const shortcuts = new ShortcutResolver();
     const view = new EditorView(host.current, {
       state: EditorState.create({
         doc: documentFor(content, references, annotations),
-        plugins: [history()],
+        plugins: [history(), editingKeys],
       }),
       attributes: {
         class: "reference-editor",
@@ -237,8 +265,10 @@ export default function ReferenceEditor({
     });
     editor.current = view;
     elementRef.current = view.dom;
-    const insert = (event: Event) =>
-      insertAnnotation((event as CustomEvent<unknown>).detail);
+    const insert = (event: Event) => {
+      const { id, ...annotation } = (event as CustomEvent<{ id: string }>).detail;
+      if (insertAnnotation(annotation, id)) event.preventDefault();
+    };
     const remove = (event: Event) => {
       const identity = (event as CustomEvent<string>).detail;
       view.dispatch(

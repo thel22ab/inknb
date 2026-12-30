@@ -36,6 +36,7 @@ import DocumentReview from "./DocumentReview";
 import LinkedResources from "./LinkedResources";
 import IconButton from "./IconButton";
 import CommandPalette from "./CommandPalette";
+import LinkEditor from "./LinkEditor";
 import PassageAnnotations from "./PassageAnnotations";
 import LinkPreview from "./LinkPreview";
 import ImageViewer from "./ImageViewer";
@@ -341,6 +342,7 @@ function App() {
           <IconButton icon={PanelLeft} label={shortcutTooltip("Show library", "sidebar", library.preferences)} agentControl="library.toggle" tooltipPlacement="bottom" onPress={() => { workspace.active?.update({ focus: false }); workspace.update({ sidebarOpen: true }); }} />
         </div>}
         <CommandPalette session={workspace.active} />
+        <LinkEditor />
         <DecisionsPanel open={library.commandSurface === "decisions"} onOpenChange={open => workspace.update({ commandSurface: open ? "decisions" : null })} />
         <ActivityCenter />
         {!library.activeId && (

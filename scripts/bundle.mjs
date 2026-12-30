@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -43,3 +43,39 @@ execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle], {
   stdio: "inherit",
 });
 process.stdout.write(`${bundle}\n`);
+
+if (!process.argv.includes("--no-install")) {
+  const installed = "/Applications/ink and butter.app";
+  const incoming = "/Applications/.ink and butter.incoming.app";
+  const previous = "/Applications/.ink and butter.previous.app";
+  if (existsSync(previous) && !existsSync(installed))
+    renameSync(previous, installed);
+  rmSync(incoming, { recursive: true, force: true });
+  rmSync(previous, { recursive: true, force: true });
+  execFileSync("/usr/bin/ditto", [bundle, incoming], { stdio: "inherit" });
+  execFileSync(
+    "/usr/bin/codesign",
+    ["--verify", "--deep", "--strict", incoming],
+    { stdio: "inherit" },
+  );
+  if (existsSync(installed)) renameSync(installed, previous);
+  try {
+    renameSync(incoming, installed);
+  } catch (error) {
+    if (existsSync(previous)) renameSync(previous, installed);
+    throw error;
+  }
+  rmSync(previous, { recursive: true, force: true });
+  const processes = execFileSync("/bin/ps", ["-ax", "-o", "comm="], {
+    encoding: "utf8",
+  });
+  process.stdout.write(`Installed ${installed}\n`);
+  if (
+    processes
+      .split("\n")
+      .includes(`${installed}/Contents/MacOS/inknb-desktop`)
+  )
+    process.stdout.write(
+      "The previous version is still running. Quit and reopen ink and butter to use this build.\n",
+    );
+}

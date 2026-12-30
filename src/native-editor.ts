@@ -1,5 +1,7 @@
 import { observeImageAssets } from "./image-assets";
 import { formattingCommands, formattingEntries } from "./editor-commands";
+import { markdownInputRules, openCodeFence } from "./markdown-input";
+import { undoInputRule } from "prosemirror-inputrules";
 import { ShortcutResolver } from "./shortcuts";
 import { Plugin, TextSelection, Selection, NodeSelection } from "prosemirror-state";
 import type { Command, Transaction } from "prosemirror-state";
@@ -600,7 +602,7 @@ export class NativeEditor extends NativeDocumentModel {
       handleKeyDown: (view, event) => shortcuts.handle(event, session.getSnapshot().preferences, "editor", identity => {
         if (formattingCommands[identity]) return this.format(identity);
         const commands: Record<string, Command> = {
-          "editor.new-paragraph": chainCommands(splitListItemPreservingTask, baseKeymap.Enter),
+          "editor.new-paragraph": chainCommands(openCodeFence, splitListItemPreservingTask, baseKeymap.Enter),
           "editor.indent": chainCommands(
             indentCodeBlock,
             goToNextCell(1),
@@ -619,17 +621,18 @@ export class NativeEditor extends NativeDocumentModel {
         plugins: [
           ...this.state.plugins,
           keymap({
-            Backspace: handleBackspace,
+            Backspace: chainCommands(undoInputRule, handleBackspace),
             "Mod-Backspace": handleBackspace,
             "Shift-Backspace": handleBackspace,
             "Alt-Backspace": handleBackspace,
-            "Ctrl-h": handleBackspace,
+            "Ctrl-h": chainCommands(undoInputRule, handleBackspace),
             "Shift-Enter": insertHardBreak,
             "Mod-Enter": exitTrailingTable(false),
             ArrowDown: chainCommands(exitTrailingTable(true), exitTrailingCodeBlockOnDown),
           }),
           tableEditing({ allowTableNodeSelection: true }),
           keymap(baseKeymap),
+          markdownInputRules(),
           gapCursor(),
           decorations,
         ],
@@ -1151,7 +1154,7 @@ export class NativeEditor extends NativeDocumentModel {
   contextActions(): { text: string; action: () => void }[] {
     const state = this.editor.state;
     const commands = [
-      ...formattingEntries.filter(entry => !entry.id.startsWith("editor.heading-") || entry.id === "editor.heading-2").map(entry => ({ text: entry.label, command: formattingCommands[entry.id] })),
+      ...formattingEntries.map(entry => ({ text: entry.label, command: formattingCommands[entry.id] })),
       { text: "Add row below", command: addRowAfter },
       { text: "Add column after", command: addColumnAfter },
       { text: "Delete row", command: deleteRow },
@@ -1162,8 +1165,8 @@ export class NativeEditor extends NativeDocumentModel {
       .map(({ text, command }) => ({
         text,
         action: () => {
-          command(this.editor.state, this.editor.dispatch);
           this.session.surface?.focus();
+          command(this.editor.state, this.editor.dispatch);
         },
       }));
     actions.push(

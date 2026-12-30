@@ -81,6 +81,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.annotation-notice {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font: var(--text-detail-size)/var(--text-detail-height) var(--interface-font);
+}
 .annotation-token:active {
   cursor: grabbing;
 }

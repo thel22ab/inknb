@@ -545,6 +545,22 @@ export function importLatex(source: string): DocumentNode {
               ),
             );
           }
+          if (!entries.length) {
+            append(
+              [
+                sourceNode(
+                  "source_object",
+                  { original: source.slice(start, end), label: "List" },
+                  [],
+                  source,
+                  start,
+                  end,
+                ),
+              ],
+              true,
+            );
+            continue;
+          }
           append(
             [
               sourceNode(

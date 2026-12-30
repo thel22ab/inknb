@@ -130,6 +130,8 @@ Validation rejects unknown commands, invalid keys, overlapping bindings, and amb
 
 Bindings reload across open windows without restarting. Native menus, palette hints, and tooltips show the primary binding. All alternatives remain active. Native menus display key sequences as hints. Agents change bindings through `configuration_write` with the current fingerprint and preserve unrelated settings.
 
+Document formatting has these defaults. Command+U underlines. Command+Shift+U edits a link. Command+Shift+7, 8, and 9 toggle a numbered list, a bulleted list, and a quote. Command+Option+C toggles a code block. Command+K stays assigned to project search.
+
 Standard control navigation and macOS system actions remain platform-owned. Shortcut configuration grants no document editing permission and does not expose human submission or review actions to agent UI tools.
 
 ## Comment recipients

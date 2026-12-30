@@ -18,9 +18,9 @@ cargo test --locked --package inknb-core --package inknb
 npm run bundle
 ```
 
-The locally signed app appears at `src-tauri/target/release/bundle/macos/ink and butter.app`. The bundle contains the editor and `inknb`. The installed app needs no Node.js or Rust runtime.
+`npm run bundle` builds and signs the app at `src-tauri/target/release/bundle/macos/ink and butter.app`, then replaces `/Applications/ink and butter.app`. Quit and reopen a running app to use the new build. `npm run bundle -- --no-install` builds without replacing the installed app. The bundle contains the editor and `inknb`. The installed app needs no Node.js or Rust runtime.
 
-`npm run desktop` starts the development app. `npm run bundle` creates the local macOS release bundle.
+`npm run desktop` starts the development app. `npm run bundle` creates and installs the local macOS release bundle.
 
 ## Write
 

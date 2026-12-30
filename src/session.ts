@@ -36,6 +36,7 @@ import {
   importDocument,
   restoreDocument,
   captureDocument,
+  needsReimport,
 } from "./native-document";
 import type { NativeUpdate } from "./native-editor";
 import { z } from "zod";
@@ -947,7 +948,7 @@ export class DocumentSession extends DocumentReader {
       };
     }
     const savedNative = metadata.nativeDocument;
-    const nativeDocument = savedNative?.source === loaded.text && savedNative.version === 3
+    const nativeDocument = savedNative?.source === loaded.text && savedNative.version === 3 && !needsReimport(savedNative)
       ? savedNative
       : captureDocument(restoreDocument(loaded.text, loaded.path, savedNative), loaded.text);
     metadata = { ...metadata, version: 14, nativeDocument };

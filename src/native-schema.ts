@@ -48,8 +48,8 @@ markdownSchema.spec.nodes.forEach((name, specification) => {
           attrs: { ...specification.attrs, ...sourceAttributes },
         };
 });
-nodes.bullet_list = { ...nodes.bullet_list, content: "list_item*" };
-nodes.ordered_list = { ...nodes.ordered_list, content: "list_item*" };
+nodes.bullet_list = { ...nodes.bullet_list, content: "list_item+" };
+nodes.ordered_list = { ...nodes.ordered_list, content: "list_item+" };
 nodes.paragraph.whitespace = "pre";
 nodes.heading.whitespace = "pre";
 for (const [name, specification] of Object.entries(

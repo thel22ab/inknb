@@ -529,7 +529,13 @@ export class NativeDocumentModel {
     }
     if (!parent.node.canReplaceWith(childIndex, childIndex, moving.node.type))
       throw Error("This container cannot contain that object.");
-    const transaction = this.state.tr.delete(moving.position, moving.position + moving.node.nodeSize);
+    const origin = this.state.doc.resolve(moving.position);
+    const leavesEmpty = !origin.parent.canReplace(origin.index(), origin.index() + 1);
+    if (leavesEmpty && origin.parent === parent.node) return this.state.tr;
+    const end = moving.position + moving.node.nodeSize;
+    const transaction = this.state.tr;
+    if (leavesEmpty) transaction.replaceWith(moving.position, end, moving.node.type.createAndFill()!);
+    else transaction.delete(moving.position, end);
     transaction.insert(transaction.mapping.map(insertion, -1), moving.node);
     transaction.doc.check();
     return transaction;

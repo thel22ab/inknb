@@ -135,11 +135,22 @@ export function markDelimiters(
   return ["", ""];
 }
 
+const markdownMarkOrder = (mark: Mark) =>
+  mark.type.name === "underline" ? 0 : mark.type.name === "code" ? 2 : 1;
+
+function orderedMarks(node: DocumentNode, marks = node.marks): DocumentNode {
+  return node.mark(
+    [...marks].sort(
+      (first, second) => markdownMarkOrder(first) - markdownMarkOrder(second),
+    ),
+  );
+}
+
 function markdownTextblock(node: DocumentNode): DocumentNode {
   const children: DocumentNode[] = [];
   node.forEach((child, _offset, index) => {
     if (!child.isText) {
-      children.push(child);
+      children.push(orderedMarks(child));
       return;
     }
     const text = child.text!;
@@ -158,7 +169,7 @@ function markdownTextblock(node: DocumentNode): DocumentNode {
           (from < trailing || Boolean(index + 1 < node.childCount && mark.isInSet(node.child(index + 1).marks)))
         );
       });
-      children.push(nativeSchema.text(text.slice(from, to), marks));
+      children.push(orderedMarks(nativeSchema.text(text.slice(from, to)), marks));
     }
   });
   return node.copy(Fragment.fromArray(children));
@@ -204,6 +215,20 @@ export function serializeDocument(
         );
       },
       text(state, node, parent, index) {
+        const marker =
+          index === 0 && !node.marks.length && parent.type.name === "paragraph"
+            ? /^(?:(\d{1,9})([.)])(?=\s|$)|()(\+)$)/.exec(node.text!)
+            : null;
+        if (marker) {
+          const rest = node
+            .text!.slice(marker[0].length)
+            .replace(/ +$/, (spaces) => "&#32;".repeat(spaces.length));
+          state.text(
+            `${marker[1] ?? ""}\\${marker[2] ?? marker[4]}${state.esc(rest)}`,
+            false,
+          );
+          return;
+        }
         defaultMarkdownSerializer.nodes.text(
           state,
           nativeSchema.text(
@@ -335,6 +360,8 @@ export function serializeDocument(
         );
       return String(node.attrs.original);
     }
+    if (format === "markdown")
+      return markdown.serialize(nativeSchema.nodes.doc.create(null, [node]));
     if (type === "image") {
       if (format === "html")
         return `<img src="${escapedText(String(node.attrs.src), "html")}" alt="${escapedText(String(node.attrs.alt ?? ""), "html")}">`;
@@ -357,8 +384,6 @@ export function serializeDocument(
         : format === "latex"
           ? "\\par\\noindent\\rule{\\linewidth}{0.4pt}\n"
           : "\n";
-    if (format === "markdown")
-      return markdown.serialize(nativeSchema.nodes.doc.create(null, [node]));
     const inline = node.isTextblock;
     let prefix = "";
     let suffix = "";
@@ -529,7 +554,7 @@ export function serializeDocument(
           ? '<!doctype html><html><head><meta charset="utf-8"></head><body>\n'
           : "";
   document.forEach((node, _offset, index) => {
-    const before =
+    let before =
       format === originalFormat &&
       typeof node.attrs.before === "string" &&
       (node.attrs.before || typeof node.attrs.source === "string")
@@ -537,6 +562,13 @@ export function serializeDocument(
         : index
           ? "\n\n"
           : "";
+    if (
+      format === "markdown" &&
+      index &&
+      !/\n[ \t]*\r?\n/.test(before) &&
+      (!before || document.child(index - 1).attrs.source === null)
+    )
+      before = "\n\n";
     output += before + render(node);
   });
   output +=
