@@ -598,6 +598,46 @@ export class NativeEditor extends NativeDocumentModel {
       }
       return true;
     };
+    const keepTabInList: Command = (state) => {
+      const { $from } = state.selection;
+      for (let depth = $from.depth; depth > 0; depth--) {
+        if ($from.node(depth).type === nativeSchema.nodes.list_item) return true;
+      }
+      return false;
+    };
+    const insertEditorTab: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection)) return false;
+      if (dispatch) {
+        dispatch(state.tr.insertText("\t").scrollIntoView());
+      }
+      return true;
+    };
+    const removeEditorTab: Command = (state, dispatch) => {
+      const { selection } = state;
+      if (!(selection instanceof TextSelection)) return false;
+      if (!dispatch) return true;
+      const { $from } = selection;
+      const blockStart = $from.start();
+      const text = $from.parent.textContent;
+      if (selection.empty && $from.parentOffset > 0 && text[$from.parentOffset - 1] === "\t") {
+        dispatch(
+          state.tr
+            .delete(selection.from - 1, selection.from)
+            .scrollIntoView(),
+        );
+        return true;
+      }
+      const leading = /^(?:\t| {1,4})/.exec(text);
+      if (leading) {
+        dispatch(
+          state.tr
+            .delete(blockStart, blockStart + leading[0].length)
+            .scrollIntoView(),
+        );
+      }
+      return true;
+    };
     const shortcuts = new ShortcutResolver();
     this.editor = new EditorView(host, {
       handleKeyDown: (view, event) => shortcuts.handle(event, session.getSnapshot().preferences, "editor", identity => {
@@ -609,11 +649,14 @@ export class NativeEditor extends NativeDocumentModel {
             goToNextCell(1),
             appendTableRowAndMove,
             sinkListItem(nativeSchema.nodes.list_item),
+            keepTabInList,
+            insertEditorTab,
           ),
           "editor.outdent": chainCommands(
             outdentCodeBlock,
             goToNextCell(-1),
             liftListItem(nativeSchema.nodes.list_item),
+            removeEditorTab,
           ),
         };
         return commands[identity]?.(view.state, view.dispatch, view) ?? false;

@@ -232,8 +232,8 @@ export function serializeDocument(
         defaultMarkdownSerializer.nodes.text(
           state,
           nativeSchema.text(
-            node.text!.replace(/^ +| +$/g, (spaces) =>
-              "&#32;".repeat(spaces.length),
+            node.text!.replace(/^[ \t]+|[ \t]+$/g, (whitespace) =>
+              whitespace.replace(/ /g, "&#32;").replace(/\t/g, "&#9;"),
             ),
             node.marks,
           ),
