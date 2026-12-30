@@ -27,7 +27,7 @@
   {"id": "agents","label": "Agent connections","scope": "application","defaults": []},
   {"id": "decisions","label": "Decisions","scope": "application","defaults": []},
   {"id": "page","label": "Toggle document page","scope": "application","defaults": []},
-  {"id": "text-larger","label": "Larger text","scope": "application","defaults": ["Mod+Equal","Mod+Shift+Equal"]},
+  {"id": "text-larger","label": "Larger text","scope": "application","defaults": ["Mod+NumpadAdd","Mod+Shift+NumpadAdd","Mod+Equal","Mod+Shift+Equal"]},
   {"id": "text-smaller","label": "Smaller text","scope": "application","defaults": ["Mod+Minus"]},
   {"id": "text-reset","label": "Default text size","scope": "application","defaults": ["Mod+Digit0"]},
   {"id": "undo","label": "Undo","scope": "application","defaults": ["Mod+KeyZ"]},

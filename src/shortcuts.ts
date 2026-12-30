@@ -16,7 +16,7 @@ export function normalizeShortcut(binding: string): string {
         : name === "shift" ? "Shift" : null;
       if (modifier) { modifiers.push(modifier); continue; }
       key = /^[a-z]$/i.test(part) ? `Key${part.toUpperCase()}` : /^\d$/.test(part) ? `Digit${part}`
-        : ({ Esc: "Escape", Return: "Enter", Spacebar: "Space", "\\": "Backslash", "[": "BracketLeft", "]": "BracketRight", "-": "Minus", "=": "Equal", ",": "Comma", ".": "Period", "/": "Slash", ";": "Semicolon", "'": "Quote", "`": "Backquote" } as Record<string, string>)[part] ?? part;
+        : ({ Esc: "Escape", Return: "Enter", Spacebar: "Space", "\\": "Backslash", "[": "BracketLeft", "]": "BracketRight", "-": "Minus", "=": "Equal", "+": "NumpadAdd", ",": "Comma", ".": "Period", "/": "Slash", ";": "Semicolon", "'": "Quote", "`": "Backquote" } as Record<string, string>)[part] ?? part;
     }
     return [...modifiers.sort(), key].join("+");
   }).join(" ");
@@ -30,7 +30,7 @@ export function shortcutBindings(identity: string, preferences: Pick<Preferences
 export function shortcutLabel(identity: string, preferences: Pick<Preferences, "shortcuts">): string {
   const binding = shortcutBindings(identity, preferences)[0];
   if (!binding) return "";
-  const labels: Record<string, string> = { Meta: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Enter: "↵", Escape: "Esc", Space: "Space", Tab: "⇥", Backspace: "⌫", Delete: "⌦", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "−", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
+  const labels: Record<string, string> = { Meta: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Enter: "↵", Escape: "Esc", Space: "Space", Tab: "⇥", Backspace: "⌫", Delete: "⌦", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Equal: "=", Minus: "−", NumpadAdd: "+", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓" };
   return binding.split(" ").map(stroke => stroke.split("+").map(part => labels[part] ?? part.replace(/^(Key|Digit)/, "")).join("")).join(" ");
 }
 
@@ -63,7 +63,10 @@ export class ShortcutResolver {
       return true;
     }
     const modifiers = [event.altKey ? "Alt" : "", event.ctrlKey ? "Ctrl" : "", event.metaKey ? "Meta" : "", event.shiftKey ? "Shift" : ""].filter(Boolean);
-    const key = event.code || normalizeShortcut(event.key);
+    const logicalSymbol = !event.altKey
+      ? ({ "+": "NumpadAdd", "-": "Minus", "=": "Equal" } as Record<string, string>)[event.key]
+      : undefined;
+    const key = logicalSymbol ?? (event.code || normalizeShortcut(event.key));
     const stroke = [...modifiers, key].join("+");
     const commands = catalog.filter(command => command.scope === scope);
     let sequence = this.sequence ? `${this.sequence} ${stroke}` : stroke;
