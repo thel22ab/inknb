@@ -1499,7 +1499,21 @@ export class NativeEditor extends NativeDocumentModel {
       this.focusHost.style.setProperty("--table-column-width", width);
   }
   focus(): void {
+    this.synchronizeDomSelection();
     this.editor.focus();
+  }
+
+  private synchronizeDomSelection(): void {
+    const selection = this.editor.state.selection;
+    if (this.editor.hasFocus() || !(selection instanceof TextSelection)) return;
+    const anchor = this.editor.domAtPos(selection.anchor);
+    const head = this.editor.domAtPos(selection.head);
+    window.document.getSelection()?.setBaseAndExtent(
+      anchor.node,
+      anchor.offset,
+      head.node,
+      head.offset,
+    );
   }
   destroy(): void {
     if (this.session.model === this) {

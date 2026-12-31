@@ -138,6 +138,7 @@ export default memo(function DocumentOutline({ active }: { active: boolean }) {
       '[aria-current="location"]',
     );
     if (!panelVisible || !options.follow || !selected || !list.current) return;
+    if (list.current.matches(":hover")) return;
     list.current.scrollTop =
       selected.offsetTop -
       list.current.offsetTop -
