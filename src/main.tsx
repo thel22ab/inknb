@@ -35,6 +35,7 @@ import DocumentOutline from "./DocumentOutline";
 import DocumentReview from "./DocumentReview";
 import LinkedResources from "./LinkedResources";
 import IconButton from "./IconButton";
+import { preserveReadingPosition } from "./reading-position";
 import CommandPalette from "./CommandPalette";
 import LinkEditor from "./LinkEditor";
 import PdfExportDialog from "./PdfExportDialog";
@@ -201,16 +202,19 @@ function App() {
     document.documentElement.dataset.motion = library.preferences.reduce_motion
       ? "reduced"
       : "system";
-    document.documentElement.dataset.typeface = library.preferences.typeface;
-    document.documentElement.style.setProperty(
-      "--writing-size",
-      `${library.preferences.font_size}px`,
-    );
-    document.documentElement.style.setProperty(
-      "--writing-width",
-      `${library.preferences.line_width}px`,
-    );
-    workspace.active?.view?.requestMeasure();
+    const view = workspace.active?.view;
+    preserveReadingPosition(view, () => {
+      document.documentElement.dataset.typeface = library.preferences.typeface;
+      document.documentElement.style.setProperty(
+        "--writing-size",
+        `${library.preferences.font_size}px`,
+      );
+      document.documentElement.style.setProperty(
+        "--writing-width",
+        `${library.preferences.line_width}px`,
+      );
+      view?.requestMeasure();
+    });
   }, [library.preferences]);
   useEffect(() => {
     if (library.sidebarOpen || !restoreWritingFocus.current) return;

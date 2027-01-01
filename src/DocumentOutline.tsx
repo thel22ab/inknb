@@ -87,7 +87,7 @@ export default memo(function DocumentOutline({ active }: { active: boolean }) {
         offsets.sort((first, second) => first.top - second.top);
         layoutChanged = false;
       }
-      const threshold = viewport.scrollTop + 96;
+      const threshold = viewport.scrollTop + 112;
       let lower = 0;
       let upper = offsets.length;
       while (lower < upper) {
