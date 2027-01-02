@@ -473,6 +473,7 @@ class WindowWorkspace implements DocumentHost {
         parentTitle: null,
         occurrence: null,
         deletionId: null,
+        matches: [],
       })),
     };
   }
@@ -502,6 +503,13 @@ class WindowWorkspace implements DocumentHost {
       this.mapEdits = this.mapEdits.filter((edit) => edit !== operations);
       this.update({ map: this.projectMap() });
     }
+  }
+  async removeAgentChange(mapId: string, pointId: string): Promise<number> {
+    const { kept } = z
+      .object({ kept: z.number().int().nonnegative() })
+      .parse(await this.request({ kind: "map", mapId, action: { kind: "revert-point", pointId } }));
+    await this.refresh();
+    return kept;
   }
   async mapAction(mapId: string, action: MapAction): Promise<string> {
     const result = mapIdentitySchema.parse(

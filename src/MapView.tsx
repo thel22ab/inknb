@@ -53,6 +53,7 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
   const [panel, setPanel] = useState<MapPanel | null>(null);
   const [width, setWidth] = useState(window.innerWidth);
   const [announcement, setAnnouncement] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const remember = useCallback(
     (camera: MapCamera) => workspace.rememberMapView(map.id, { camera }),
     [map.id],
@@ -272,12 +273,29 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     );
   const restorePoint = (pointId: string) =>
     report(workspace.mapAction(map.id, { kind: "restore-point", pointId }));
+  const removeAgentChange = (pointId: string) =>
+    report(
+      workspace.removeAgentChange(map.id, pointId).then((kept) => {
+        if (kept)
+          setNotice(`Kept ${kept} later change${kept === 1 ? "" : "s"} made after the agent's.`);
+      }),
+    );
   const requestRestore = (pointId: string) => {
     if (map.points.find((candidate) => candidate.id === pointId)?.laterEdits)
       setPanel({ kind: "confirm-restore", pointId });
     else restorePoint(pointId);
   };
+  const confirmed = panel?.kind === "confirm-restore"
+    ? map.points.find((candidate) => candidate.id === panel.pointId)
+    : undefined;
   const used = new Set(map.nodes.map(headingKey));
+  const unconfirmed = map.nodes.filter((node) => node.matches.length > 0);
+  const checkNext = () => {
+    const index = unconfirmed.findIndex((node) => node.id === readerId);
+    const next = unconfirmed[(index + 1) % unconfirmed.length];
+    locate(next.id);
+    setReaderId(next.id);
+  };
   const headingsOpen = panel?.kind === "headings" || library.commandSurface === "map-headings";
   const panelNode =
     panel && "nodeId" in panel ? nodes.get(panel.nodeId) : undefined;
@@ -363,6 +381,11 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
             </h1>
           )}
           <div className="map-toolbar-actions">
+            {unconfirmed.length > 0 && (
+              <Button className="text-button map-check" data-inknb-control="map.check-headings" onPress={checkNext}>
+                {unconfirmed.length} heading{unconfirmed.length === 1 ? "" : "s"} to check
+              </Button>
+            )}
             <IconButton icon={ListPlus} label={shortcutTooltip("Add headings", "map.add-headings", library.preferences)} agentControl="map.add-headings" tooltipPlacement="bottom" onPress={() => setPanel({ kind: "headings", point: null })} />
             <IconButton icon={Workflow} label={selection.nodeIds.size > 1 ? "Tidy selection" : "Tidy up"} tooltipPlacement="bottom" disabled={map.nodes.length < 2} onPress={tidy} />
             <IconButton icon={Undo2} label={shortcutTooltip("Undo", "undo", library.preferences)} tooltipPlacement="bottom" disabled={!map.canUndo} onPress={() => report(workspace.mapAction(map.id, { kind: "undo" }))} />
@@ -427,17 +450,23 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
           </div>
         )}
         <div className="map-zoom" role="toolbar" aria-label="Zoom">
-          <IconButton icon={Minus} label="Zoom out" agentControl="map.zoom-out" appearance="glyph" disabled={control.camera.zoom <= 0.25} onPress={() => control.zoomTo(control.camera.zoom / 1.25, undefined, true)} />
+          <IconButton icon={Minus} label="Zoom out" agentControl="map.zoom-out" appearance="glyph" disabled={control.camera.zoom <= control.minimumZoom} onPress={() => control.zoomTo(control.camera.zoom / 1.25, undefined, true)} />
           <Button className="text-button" aria-label={`Zoom ${Math.round(control.camera.zoom * 100)}%. Reset to 100%`} onPress={() => control.zoomTo(1, undefined, true)}>
             {Math.round(control.camera.zoom * 100)}%
           </Button>
           <IconButton icon={Plus} label="Zoom in" agentControl="map.zoom-in" appearance="glyph" disabled={control.camera.zoom >= 2} onPress={() => control.zoomTo(control.camera.zoom * 1.25, undefined, true)} />
           <IconButton icon={Maximize} label={shortcutTooltip("Fit map", "map.fit", library.preferences)} agentControl="map.fit" appearance="glyph" disabled={!map.nodes.length} onPress={() => control.fit()} />
         </div>
-        {point && (
+        {notice && (
+          <div className="map-agent-pill" role="status">
+            <span>{notice}</span>
+            <Button className="text-button" onPress={() => setNotice(null)}>Dismiss</Button>
+          </div>
+        )}
+        {point && !notice && (
           <div className="map-agent-pill" role="status">
             <span>{point.agent} {point.summary}</span>
-            <Button className="text-button" onPress={() => requestRestore(point.id)}>Undo</Button>
+            <Button className="text-button" onPress={() => (point.removable ? removeAgentChange(point.id) : requestRestore(point.id))}>Undo</Button>
             <Button className="text-button" onPress={() => report(workspace.mapAction(map.id, { kind: "dismiss-points" }))}>Dismiss</Button>
           </div>
         )}
@@ -517,11 +546,15 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
         title="Restore the earlier map?"
       >
         <PanelBody className="map-confirm-body">
-          <p>The map changed after this agent edit. Restoring also removes those later changes. You can undo this.</p>
+          <p>
+            The map changed after this agent edit. Restoring the earlier map also removes those
+            later changes.{confirmed?.removable ? " Removing the agent's changes keeps them." : ""} You can
+            undo either one.
+          </p>
           <div className="map-confirm-actions">
             <Button className="text-button" onPress={closePanel}>Keep current map</Button>
             <Button
-              className="text-button map-primary"
+              className={confirmed?.removable ? "text-button" : "text-button map-primary"}
               onPress={() => {
                 if (panel?.kind === "confirm-restore") restorePoint(panel.pointId);
                 closePanel();
@@ -529,6 +562,17 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
             >
               Restore earlier map
             </Button>
+            {confirmed?.removable && (
+              <Button
+                className="text-button map-primary"
+                onPress={() => {
+                  removeAgentChange(confirmed.id);
+                  closePanel();
+                }}
+              >
+                Remove agent's changes
+              </Button>
+            )}
           </div>
         </PanelBody>
       </PanelModal>

@@ -123,7 +123,7 @@ A node map arranges document headings in a Space and connects them. Use `maps_li
 
 `map_create` builds a map from headings and connections. The app arranges it. `map_update` applies one atomic batch. Supply the revision from `map_read`. Set `nodeId` on `add_node` to connect it in the same batch. Each heading appears once per map. Use `attach_node` to reconnect a detached node to another heading.
 
-`map_update`, `map_delete`, and `map_restore` require `agent_connect` and edit access. Agents can edit and delete maps unless `agent_edits` is off or the writer turned off access for that map. Every batch saves a restore point and is one Undo step for the writer. New nodes never move existing ones. `tidy` is rejected after the writer arranges the map by hand.
+`map_create`, `map_update`, `map_delete`, and `map_restore` require `agent_connect` and edit access. Agents can create, edit, and delete maps unless `agent_edits` is off. The writer can also turn off access for one map. Every batch saves a restore point and is one Undo step for the writer. New nodes never move existing ones. `tidy` is rejected after the writer arranges the map by hand.
 
 Asides belong to documents. Use `annotation_create` to discuss a section shown on a map.
 

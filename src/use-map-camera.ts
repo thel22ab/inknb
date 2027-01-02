@@ -2,14 +2,37 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { nodeBounds, mapNodeHeight, mapNodeWidth } from "./map-layout";
 import type { MapPoint } from "./map-layout";
+import { minimumStoredZoom } from "./maps";
 import type { MapCamera } from "./maps";
 
-export const minimumZoom = 0.25;
+const usualMinimumZoom = 0.25;
 export const maximumZoom = 2;
 const fitMargin = 72;
 
-function clampZoom(zoom: number): number {
-  return Math.min(maximumZoom, Math.max(minimumZoom, zoom));
+interface Size {
+  width: number;
+  height: number;
+}
+
+function fittingZoom(nodes: readonly MapPoint[], size: Size): number {
+  const bounds = nodeBounds(nodes);
+  if (!bounds || !size.width || !size.height) return 1;
+  return Math.max(
+    minimumStoredZoom,
+    Math.min(
+      1,
+      (size.width - fitMargin * 2) / (bounds.right - bounds.left),
+      (size.height - fitMargin * 2) / (bounds.bottom - bounds.top),
+    ),
+  );
+}
+
+function lowestZoom(nodes: readonly MapPoint[], size: Size): number {
+  return Math.min(usualMinimumZoom, fittingZoom(nodes, size));
+}
+
+function clampZoom(zoom: number, minimum: number): number {
+  return Math.min(maximumZoom, Math.max(minimum, zoom));
 }
 
 export function useMapCamera(
@@ -41,18 +64,11 @@ export function useMapCamera(
         apply({ x: 0, y: 0, zoom: 1 }, animate);
         return;
       }
-      const { width, height } = dimensions.current;
       apply(
         {
           x: (bounds.left + bounds.right) / 2,
           y: (bounds.top + bounds.bottom) / 2,
-          zoom: clampZoom(
-            Math.min(
-              1,
-              (width - fitMargin * 2) / (bounds.right - bounds.left),
-              (height - fitMargin * 2) / (bounds.bottom - bounds.top),
-            ),
-          ),
+          zoom: fittingZoom(points.current, dimensions.current),
         },
         animate,
       );
@@ -94,7 +110,10 @@ export function useMapCamera(
   const zoomTo = useCallback(
     (zoom: number, at?: { clientX: number; clientY: number }, animate = false) => {
       const previous = current.current ?? { x: 0, y: 0, zoom: 1 };
-      const next = clampZoom(zoom);
+      const next = clampZoom(
+        zoom,
+        Math.min(previous.zoom, lowestZoom(points.current, dimensions.current)),
+      );
       if (!at) {
         apply({ ...previous, zoom: next }, animate);
         return;
@@ -137,6 +156,7 @@ export function useMapCamera(
   );
   return {
     camera: camera ?? { x: 0, y: 0, zoom: 1 },
+    minimumZoom: lowestZoom(nodes, size),
     size,
     animated,
     current,

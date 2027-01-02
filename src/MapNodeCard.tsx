@@ -23,6 +23,7 @@ export default memo(function MapNodeCard({
   moving,
   connectionCount,
   context,
+  offscreen,
 }: {
   node: ResolvedMapNode;
   x: number;
@@ -34,10 +35,14 @@ export default memo(function MapNodeCard({
   moving: boolean;
   connectionCount: number;
   context: string;
+  offscreen: boolean;
 }) {
   const title = nodeTitle(node);
   const StatusIcon = node.status === "attached" ? null : statusIcons[node.status];
-  const status = nodeStatusLabels[node.status];
+  const match = node.matches[0];
+  const status = match?.likely
+    ? `Is it “${nodeTitle(match)}”?`
+    : nodeStatusLabels[node.status];
   return (
     <div
       className="map-node"
@@ -57,6 +62,7 @@ export default memo(function MapNodeCard({
       data-targeted={targeted || undefined}
       data-highlighted={highlighted || undefined}
       data-moving={moving || undefined}
+      data-offscreen={offscreen || undefined}
       data-inknb-control={`map.node:${node.id}`}
       style={{ transform: `translate(${x}px, ${y}px)` }}
     >

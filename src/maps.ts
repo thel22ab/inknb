@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { headingTraceSchema, textFingerprint } from "./heading-history";
 
 const coordinateSchema = z.number().finite().min(-1000000).max(1000000);
 
@@ -30,6 +31,21 @@ export const mapContentSchema = z.object({
   connections: z.array(mapConnectionSchema),
 });
 
+export const mapChangeSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("node"),
+    before: mapNodeSchema.nullable(),
+    after: mapNodeSchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal("connection"),
+    before: mapConnectionSchema.nullable(),
+    after: mapConnectionSchema.nullable(),
+  }),
+  z.object({ kind: z.literal("title"), before: z.string(), after: z.string() }),
+  z.object({ kind: z.literal("arranged"), before: z.boolean(), after: z.boolean() }),
+]);
+
 export const mapRestorePointSchema = z.object({
   id: z.string().uuid(),
   agent: z.string(),
@@ -38,6 +54,7 @@ export const mapRestorePointSchema = z.object({
   status: z.enum(["open", "dismissed", "undone"]),
   before: mapContentSchema,
   after: z.string(),
+  changes: z.array(mapChangeSchema).optional(),
   nodeIds: z.array(z.string().uuid()),
   connectionIds: z.array(z.string().uuid()),
 });
@@ -54,6 +71,7 @@ export const mapSchema = mapContentSchema.extend({
     .object({ deletionId: z.string().uuid(), deletedAt: z.string() })
     .nullable(),
   restorePoints: z.array(mapRestorePointSchema),
+  traces: z.record(z.string(), z.array(headingTraceSchema)).default({}),
 });
 
 export const mapOperationSchema = z.discriminatedUnion("kind", [
@@ -107,12 +125,15 @@ export const mapActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("duplicate") }),
   z.object({ kind: z.literal("dismiss-points") }),
   z.object({ kind: z.literal("restore-point"), pointId: z.string().uuid() }),
+  z.object({ kind: z.literal("revert-point"), pointId: z.string().uuid() }),
 ]);
+
+export const minimumStoredZoom = 0.02;
 
 export const mapCameraSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
-  zoom: z.number().min(0.25).max(2),
+  zoom: z.number().min(minimumStoredZoom).max(2),
 });
 
 export const mapViewStateSchema = z.object({
@@ -124,6 +145,7 @@ export const mapViewStateSchema = z.object({
 export type MapArrow = z.infer<typeof mapArrowSchema>;
 export type MapNode = z.infer<typeof mapNodeSchema>;
 export type MapConnection = z.infer<typeof mapConnectionSchema>;
+export type MapChange = z.infer<typeof mapChangeSchema>;
 export type MapContent = z.infer<typeof mapContentSchema>;
 export type MapRestorePoint = z.infer<typeof mapRestorePointSchema>;
 export type WritingMap = z.infer<typeof mapSchema>;
@@ -134,8 +156,18 @@ export type MapViewState = z.infer<typeof mapViewStateSchema>;
 
 export type MapNodeStatus = "attached" | "detached" | "trash" | "outside";
 
+export interface HeadingMatch {
+  documentId: string;
+  headingId: string;
+  title: string;
+  level: number;
+  documentTitle: string;
+  likely: boolean;
+}
+
 export interface ResolvedMapNode extends MapNode {
   status: MapNodeStatus;
+  matches: HeadingMatch[];
   parentTitle: string | null;
   occurrence: string | null;
   deletionId: string | null;
@@ -147,8 +179,9 @@ export interface MapSummary {
 }
 
 export interface MapRestorePointView
-  extends Omit<MapRestorePoint, "before" | "after"> {
+  extends Omit<MapRestorePoint, "before" | "after" | "changes"> {
   laterEdits: boolean;
+  removable: boolean;
 }
 
 export interface MapSnapshot extends Omit<MapContent, "nodes"> {
@@ -201,14 +234,7 @@ export function contentKey(content: MapContent): string {
       ])
       .sort((first, second) => first[0].localeCompare(second[0])),
   ]);
-  let high = 0xdeadbeef;
-  let low = 0x41c6ce57;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    high = Math.imul(high ^ code, 2654435761);
-    low = Math.imul(low ^ code, 1597334677);
-  }
-  return `${(high >>> 0).toString(16)}${(low >>> 0).toString(16)}:${text.length}`;
+  return textFingerprint(text);
 }
 
 export function headingKey(node: Pick<MapNode, "documentId" | "headingId">): string {

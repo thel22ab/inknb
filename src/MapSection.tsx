@@ -1,20 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Fragment } from "prosemirror-model";
 import type { Node as DocumentNode } from "prosemirror-model";
-import { EditorState } from "prosemirror-state";
+import { EditorState, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
-import { TableView } from "prosemirror-tables";
-import { asideVisible } from "./aside-state";
 import { captureAnchor } from "./domain";
+import { documentDecorations, tableNodeView } from "./document-view";
 import { LinkGesture, linkMarkView } from "./link-gesture";
 import { equationElement, imageNodeView } from "./native-node-views";
-import { nativeSchema } from "./native-schema";
-import { documentPosition, sourcePosition } from "./native-source";
+import { sourcePosition } from "./native-source";
 import type { SessionState } from "./session";
 import { shortcutLabel } from "./shortcuts";
+import { openSuggestion } from "./suggestion-markers";
+import { TableSuggestionReview } from "./table-suggestions";
 import type { WindowDocument } from "./window-document";
 import "mathlive/fonts.css";
 import "./native-editor.css";
+import "./document-review.css";
 
 export interface SectionRange {
   from: number;
@@ -41,18 +41,6 @@ export function sectionRange(
   return range;
 }
 
-function sectionDocument(document: DocumentNode, range: SectionRange): DocumentNode {
-  const start = document.resolve(range.from);
-  const children: DocumentNode[] = [];
-  let position = range.from;
-  for (let index = start.index(); position < range.to; index += 1) {
-    const child = start.parent.child(index);
-    children.push(child);
-    position += child.nodeSize;
-  }
-  return nativeSchema.nodes.doc.create(document.attrs, Fragment.fromArray(children));
-}
-
 export function commentOnRange(session: WindowDocument, range: SectionRange): void {
   const model = session.model;
   if (!model) return;
@@ -73,26 +61,36 @@ export function commentOnRange(session: WindowDocument, range: SectionRange): vo
   });
 }
 
-function asideDecorations(
-  document: DocumentNode,
-  session: WindowDocument,
-  state: SessionState,
-  range: SectionRange,
-): DecorationSet {
-  const projection = session.model!.projection;
-  const anchors = state.metadata.threads
-    .filter((thread) => !thread.resolved && asideVisible(state, thread))
-    .flatMap((thread) => (thread.anchor ? [thread.anchor] : []));
-  if (state.composer && state.composerAnchor) anchors.push(state.composerAnchor);
-  return DecorationSet.create(
-    document,
-    anchors.flatMap((anchor) => {
-      if (anchor.status === "detached" || anchor.from === anchor.to) return [];
-      const from = Math.max(range.from, documentPosition(projection, anchor.from)) - range.from;
-      const to = Math.min(range.to, documentPosition(projection, anchor.to, -1)) - range.from;
-      return to > from ? [Decoration.inline(from, to, { class: "aside-anchor" })] : [];
-    }),
-  );
+function sectionDecorations(document: DocumentNode, range: SectionRange): Decoration[] {
+  const decorations: Decoration[] = [];
+  document.descendants((node, position) => {
+    const end = position + node.nodeSize;
+    if (end <= range.from || position >= range.to) {
+      if (node.isBlock)
+        decorations.push(Decoration.node(position, end, { class: "outside-section" }));
+      return false;
+    }
+    if (position === range.from)
+      decorations.push(Decoration.node(position, end, { class: "section-start" }));
+    return !(position >= range.from && end <= range.to);
+  });
+  return decorations;
+}
+
+function equationView(node: DocumentNode) {
+  const { element, field } = equationElement(node);
+  field.readOnly = true;
+  return {
+    dom: element,
+    stopEvent: () => true,
+    ignoreMutation: () => true,
+    update: (next: DocumentNode) => {
+      if (next.type !== node.type) return false;
+      if (field.value !== next.attrs.value)
+        field.setValue(String(next.attrs.value), { silenceNotifications: true });
+      return true;
+    },
+  };
 }
 
 export default function MapSection({
@@ -101,18 +99,23 @@ export default function MapSection({
   range,
   label,
   onSelection,
+  onReview,
 }: {
   session: WindowDocument;
   state: SessionState;
   range: SectionRange;
   label: string;
   onSelection: (range: SectionRange | null) => void;
+  onReview: (proposalId: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const offset = useRef(range.from);
+  const bounds = useRef(range);
+  bounds.current = range;
   const receive = useRef(onSelection);
   receive.current = onSelection;
+  const review = useRef(onReview);
+  review.current = onReview;
   const [pill, setPill] = useState<{ left: number; top: number } | null>(null);
   const source = session.model!.state.doc;
   const shortcut = shortcutLabel("comment-selection", state.preferences);
@@ -123,13 +126,20 @@ export default function MapSection({
       (reference) => session.openAside(reference),
       (error) => session.fail(error),
     );
-    const equation = (node: DocumentNode) => {
-      const { element, field } = equationElement(node);
-      field.readOnly = true;
-      return { dom: element, ignoreMutation: () => true };
+    const tableReview = new TableSuggestionReview(
+      () => view.current?.updateState(view.current.state),
+      (error) => session.fail(error),
+    );
+    const selectSection = (editor: EditorView) => {
+      const { from, to } = bounds.current;
+      editor.dispatch(
+        editor.state.tr.setSelection(
+          TextSelection.between(editor.state.doc.resolve(from), editor.state.doc.resolve(to)),
+        ),
+      );
     };
     const editor = new EditorView(element, {
-      state: EditorState.create({ doc: nativeSchema.nodes.doc.createAndFill()! }),
+      state: EditorState.create({ doc: session.model!.state.doc }),
       editable: () => false,
       attributes: {
         class: "native-content",
@@ -139,21 +149,22 @@ export default function MapSection({
       },
       markViews: { link: linkMarkView },
       nodeViews: {
-        table: (node) => {
-          const table = new TableView(node, 25);
-          const wrapper = document.createElement("div");
-          wrapper.className = "native-table";
-          wrapper.append(table.dom);
-          table.table.style.minWidth = "";
-          return {
-            dom: wrapper,
-            contentDOM: table.contentDOM,
-            ignoreMutation: () => true,
-          };
-        },
-        math: equation,
-        math_block: equation,
+        table: (node, _view, getPosition) =>
+          tableNodeView(node, (table) => {
+            const position = getPosition();
+            if (position !== undefined)
+              commentOnRange(session, { from: position + 1, to: position + table.nodeSize - 1 });
+          }),
+        math: equationView,
+        math_block: equationView,
         image: (node) => imageNodeView(node, () => session.getWorkingSnapshot().path),
+      },
+      handleKeyDown: (view, event) => {
+        if (event.key.toLowerCase() !== "a" || !event.metaKey || event.shiftKey || event.altKey)
+          return false;
+        event.preventDefault();
+        selectSection(view);
+        return true;
       },
       handleDOMEvents: {
         pointerdown: (_view, event) => {
@@ -164,48 +175,70 @@ export default function MapSection({
           links.pointerMove(event);
           return false;
         },
-        click: (_view, event) => links.click(event),
+        click: (_view, event) => links.click(event) || openSuggestion(event, session),
       },
       dispatchTransaction: (transaction) => {
         if (transaction.docChanged) return;
         editor.updateState(editor.state.apply(transaction));
-        const { from, to, empty } = editor.state.selection;
-        receive.current(
-          empty ? null : { from: from + offset.current, to: to + offset.current },
-        );
-        if (empty) {
+        const { selection } = editor.state;
+        const from = Math.max(selection.from, bounds.current.from);
+        const to = Math.min(selection.to, bounds.current.to);
+        receive.current(selection.empty || to <= from ? null : { from, to });
+        if (selection.empty || to <= from) {
           setPill(null);
           return;
         }
         const end = editor.coordsAtPos(to, -1);
-        const bounds = element.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
         setPill({
-          left: Math.min(bounds.width - 120, Math.max(0, end.left - bounds.left)),
-          top: end.bottom - bounds.top + 4,
+          left: Math.min(box.width - 120, Math.max(0, end.left - box.left)),
+          top: end.bottom - box.top + 4,
         });
       },
     });
     view.current = editor;
+    editor.setProps({
+      decorations: (current) => {
+        const model = session.model;
+        if (!model || current.doc !== model.state.doc) return DecorationSet.empty;
+        return DecorationSet.create(current.doc, [
+          ...sectionDecorations(current.doc, bounds.current),
+          ...documentDecorations({
+            state: current,
+            session,
+            model,
+            tableReview,
+            findRanges: [],
+            focusedAside: null,
+            activeAnnotationDraft: null,
+            keyboardFocus: false,
+            section: bounds.current,
+            onReview: (proposalId) => review.current(proposalId),
+          }),
+        ]);
+      },
+    });
     if (document.activeElement?.matches(".map-reader")) editor.dom.focus({ preventScroll: true });
     return () => {
       view.current = null;
       editor.destroy();
+      tableReview.destroy();
     };
   }, [session]);
   useLayoutEffect(() => {
+    receive.current(null);
+    setPill(null);
+    view.current?.updateState(EditorState.create({ doc: view.current.state.doc }));
+  }, [range.from, range.to]);
+  useLayoutEffect(() => {
     const editor = view.current;
     if (!editor) return;
-    offset.current = range.from;
-    const next = sectionDocument(source, range);
-    if (!editor.state.doc.eq(next)) {
-      editor.updateState(EditorState.create({ doc: next }));
+    if (editor.state.doc !== source) {
+      editor.updateState(EditorState.create({ doc: source }));
       receive.current(null);
       setPill(null);
-    }
-    editor.setProps({
-      decorations: () => asideDecorations(editor.state.doc, session, state, range),
-    });
-  }, [session, source, range.from, range.to, state.metadata.threads, state.composerAnchor, state.composer, state.threadExpansions]);
+    } else editor.updateState(editor.state);
+  }, [source, state]);
   useEffect(() => {
     if (!pill) return;
     const clear = () => {

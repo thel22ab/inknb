@@ -21,7 +21,7 @@ const agentControls = new Set([
   "outline.expand", "outline.hide", "space.menu", "space.new-window",
   "preview.latest", "preview.fullscreen", "preview.close", "preview.content",
   "map.fit", "map.zoom-in", "map.zoom-out", "map.add-headings", "map.reader.resize",
-  "map.reader.body", "map.reader.asides", "map.reader.document", "map.reader.close",
+  "map.check-headings", "map.reader.body", "map.reader.asides", "map.reader.document", "map.reader.close",
   "preview.pdf", "image.zoom", "image.close", "panel.close",
   ...[
     "project-search", "sidebar", "back", "forward", "activity", "decisions",
@@ -30,7 +30,7 @@ const agentControls = new Set([
   ].map((command) => `command:${command}`),
 ]);
 const agentControlPrefixes = [
-  "library:document:", "library:map:", "map.node:", "map.connected:", "library:pinned:", "library:toggle:", "project.document:",
+  "library:document:", "library:map:", "map.node:", "map.reader.review:", "map.connected:", "library:pinned:", "library:toggle:", "project.document:",
   "thread:", "thread.passage:", "aside.passage:", "aside.copy:", "aside.actions:",
   "conversation.collapse:", "conversation.scroll:", "composer.scroll:",
   "proposal.review:", "proposal.original:", "proposal.collapse:",

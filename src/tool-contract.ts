@@ -749,9 +749,9 @@ export const toolDescriptions = {
   maps_list:
     "List node maps with their mapId, Space, revision, and effective agentAccess. Includes deleted maps in Trash with their deletionId. Supply spaceId to limit the list.",
   map_read:
-    "Read a node map. Nodes reference document headings by documentId and headingId. A node status is attached, detached, trash, or outside. Connections include a readable description. Read section prose with document_read.",
+    "Read a node map. Nodes reference document headings by documentId and headingId. A node status is attached, detached, trash, or outside. A detached node lists possible matching headings. Confirm one with attach_node only when it is the same section. Connections include a readable description. Read section prose with document_read.",
   map_create:
-    "Create a node map in a Space from document headings. Read document_read.native.outline for heading identities. Use each heading once. Connections join nodes by nodeId, or by documentId and headingId. The app arranges the nodes. arrow is none, forward, or both. This changes no documents.",
+    "Create a node map in a Space from document headings. Requires a connected agent and the app setting agent_edits. Read document_read.native.outline for heading identities. Use each heading once. Connections join nodes by nodeId, or by documentId and headingId. The app arranges the nodes. arrow is none, forward, or both. This changes no documents.",
   map_update:
     "Change a node map with one atomic batch. Requires a connected agent, agentAccess edit, and the revision from map_read. Supply nodeId on add_node to connect it in the same batch. New nodes are placed in open space and existing nodes keep their positions. tidy rearranges the map and is rejected after the writer arranges it by hand. The batch is one Undo step for the writer. This changes no documents.",
   map_delete:

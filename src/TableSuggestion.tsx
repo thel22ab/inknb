@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Undo2,
 } from "lucide-react";
+import { Button } from "react-aria-components";
 import { useDocumentSession, useSession } from "./use-session";
 import type { TableSuggestionReview } from "./table-suggestions";
 import { currentSuggestions, reviewSuggestion } from "./suggestions";
@@ -19,7 +20,15 @@ import { documentPosition } from "./native-source";
 import IconButton from "./IconButton";
 import { LinkGesture } from "./link-gesture";
 
-export default function TableSuggestion({ identity, review }: { identity: string; review: TableSuggestionReview }) {
+export default function TableSuggestion({
+  identity,
+  review,
+  onReview,
+}: {
+  identity: string;
+  review: TableSuggestionReview;
+  onReview?: (proposalId: string) => void;
+}) {
   const session = useDocumentSession();
   const state = useSession();
   useSyncExternalStore(review.subscribe, review.getSnapshot);
@@ -286,20 +295,32 @@ export default function TableSuggestion({ identity, review }: { identity: string
         role="toolbar"
         aria-label="Review table changes"
       >
-        <IconButton
-          icon={Check}
-          label="Accept selected change"
-          agentControl={`proposal.accept:${selected.id}`}
-          disabled={busy || review.pending}
-          onPress={() => void decide(true)}
-        />
-        <IconButton
-          icon={X}
-          label="Dismiss selected change"
-          agentControl={`proposal.dismiss:${selected.id}`}
-          disabled={busy || review.pending}
-          onPress={() => void decide(false)}
-        />
+        {onReview ? (
+          <Button
+            className="text-button"
+            onPress={() => onReview(selected.id)}
+            data-inknb-control={`map.reader.review:${selected.id}`}
+          >
+            Review in document
+          </Button>
+        ) : (
+          <>
+            <IconButton
+              icon={Check}
+              label="Accept selected change"
+              agentControl={`proposal.accept:${selected.id}`}
+              disabled={busy || review.pending}
+              onPress={() => void decide(true)}
+            />
+            <IconButton
+              icon={X}
+              label="Dismiss selected change"
+              agentControl={`proposal.dismiss:${selected.id}`}
+              disabled={busy || review.pending}
+              onPress={() => void decide(false)}
+            />
+          </>
+        )}
         <IconButton
           icon={Undo2}
           label={original ? "Show suggested table" : "Show original table"}

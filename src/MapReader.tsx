@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { FileSymlink, MessageSquarePlus, X } from "lucide-react";
@@ -8,8 +8,7 @@ import IconButton from "./IconButton";
 import MapSection, { commentOnRange, sectionRange } from "./MapSection";
 import type { SectionRange } from "./MapSection";
 import { headingKey, nodeTitle } from "./maps";
-import type { MapDocumentHeadings, MapOperation, MapSnapshot, ResolvedMapNode } from "./maps";
-import { textSimilarity } from "./native-identity";
+import type { MapOperation, MapSnapshot, ResolvedMapNode } from "./maps";
 import { sourcePosition } from "./native-source";
 import { shortcutTooltip } from "./shortcuts";
 import { currentSuggestions, reviewSuggestion } from "./suggestions";
@@ -109,14 +108,17 @@ function SectionReader({
       ? [`${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"}`]
       : []),
   ].join(" · ");
+  const reviewInDocument = async (proposalId: string) => {
+    await openNodeDocument(node);
+    const active = workspace.active;
+    if (active) reviewSuggestion(proposalId, active);
+  };
   const openDiscussion = async () => {
     if (discussions.length) {
       workspace.openAside({ documentId: node.documentId, threadId: discussions[0].id });
       return;
     }
-    await openNodeDocument(node);
-    const active = workspace.active;
-    if (active) reviewSuggestion(suggestions[0].id, active);
+    await reviewInDocument(suggestions[0].id);
   };
   return (
     <SessionContext value={session}>
@@ -156,6 +158,7 @@ function SectionReader({
           state={state}
           range={range}
           label={nodeTitle(node)}
+          onReview={(proposalId) => report(reviewInDocument(proposalId))}
           onSelection={(next) => {
             selection.current = next;
           }}
@@ -187,82 +190,38 @@ function AttachedReader({ node, children }: { node: ResolvedMapNode; children: R
 }
 
 function DetachedReader({
-  map,
   node,
   onEdit,
   onChoose,
 }: {
-  map: MapSnapshot;
   node: ResolvedMapNode;
   onEdit: (operations: MapOperation[]) => void;
   onChoose: () => void;
 }) {
-  const [documents, setDocuments] = useState<MapDocumentHeadings[] | null>(null);
-  useEffect(() => {
-    let current = true;
-    setDocuments(null);
-    workspace
-      .request({ kind: "map-headings" })
-      .then((result) => {
-        if (current) setDocuments(result as MapDocumentHeadings[]);
-      })
-      .catch((error) => workspace.fail(error));
-    return () => {
-      current = false;
-    };
-  }, [node.id, map.revision]);
-  const used = new Set(map.nodes.map(headingKey));
-  const candidates = (documents ?? [])
-    .flatMap((document) =>
-      document.headings
-        .filter(
-          (heading) =>
-            !used.has(headingKey({ documentId: document.documentId, headingId: heading.identity })),
-        )
-        .map((heading) => ({
-          document,
-          heading,
-          score:
-            textSimilarity(heading.title, node.title) +
-            (document.documentId === node.documentId ? 0.25 : 0) +
-            (heading.level === node.level ? 0.1 : 0),
-        })),
-    )
-    .filter((candidate) => candidate.score >= 0.3)
-    .sort((first, second) => second.score - first.score)
-    .slice(0, 3);
   return (
     <div className="map-reader-recovery">
       <p>
         This heading is no longer in {node.documentTitle}. Its position and connections are kept on
         the map.
       </p>
-      {candidates.length > 0 && (
+      {node.matches.length > 0 && (
         <>
-          <h3>Possible matches</h3>
+          <h3>{node.matches[0].likely ? "Is it this heading?" : "Possible matches"}</h3>
           <ul>
-            {candidates.map(({ document, heading }) => (
-              <li key={`${document.documentId}:${heading.identity}`}>
+            {node.matches.map((match) => (
+              <li key={headingKey(match)}>
                 <span>
-                  <span>{nodeTitle(heading)}</span>
-                  <small>{document.title}</small>
+                  <span>{nodeTitle(match)}</span>
+                  <small>{match.documentTitle}</small>
                 </span>
                 <Button
                   className="text-button"
-                  aria-label={`Attach ${nodeTitle(heading)}`}
-                  onPress={() =>
-                    onEdit([
-                      {
-                        kind: "attach-node",
-                        nodeId: node.id,
-                        documentId: document.documentId,
-                        headingId: heading.identity,
-                        title: heading.title,
-                        level: heading.level,
-                        documentTitle: document.title,
-                      },
-                    ])
-                  }
+                  aria-label={`Attach ${nodeTitle(match)}`}
+                  data-inknb-control={`map.reader.attach:${match.headingId}`}
+                  onPress={() => {
+                    const { likely: _likely, ...heading } = match;
+                    onEdit([{ kind: "attach-node", nodeId: node.id, ...heading }]);
+                  }}
                 >
                   Attach
                 </Button>
@@ -404,7 +363,7 @@ export default function MapReader({
       ) : (
         <div className="map-reader-scroll">
           {node.status === "detached" ? (
-            <DetachedReader map={map} node={node} onEdit={onEdit} onChoose={onChooseHeading} />
+            <DetachedReader node={node} onEdit={onEdit} onChoose={onChooseHeading} />
           ) : (
             <UnavailableReader node={node} onEdit={onEdit} />
           )}

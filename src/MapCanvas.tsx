@@ -492,6 +492,7 @@ export default function MapCanvas({
       aria-multiselectable="true"
       tabIndex={0}
       data-shortcut-scope="map"
+      data-detail={camera.zoom < 0.2 ? "overview" : camera.zoom < 0.45 ? "far" : undefined}
       data-inknb-control="map.canvas"
       data-panning={gesture?.kind === "pan" || undefined}
       data-space={space || undefined}
@@ -575,9 +576,17 @@ export default function MapCanvas({
         )}
         {map.nodes.map((node) => {
           const position = positions.get(node.id)!;
+          const left = size.width / 2 + (position.x - camera.x) * camera.zoom;
+          const top = size.height / 2 + (position.y - camera.y) * camera.zoom;
+          const offscreen =
+            left + mapNodeWidth * camera.zoom < -size.width / 2 ||
+            left > size.width * 1.5 ||
+            top + mapNodeHeight * camera.zoom < -size.height / 2 ||
+            top > size.height * 1.5;
           return (
             <MapNodeCard
               key={node.id}
+              offscreen={offscreen}
               node={node}
               x={position.x}
               y={position.y}

@@ -165,6 +165,7 @@ class AppHost {
       });
     }
     await this.maps.initialize();
+    await this.maps.refresh();
     for (const window of this.spaces.getSnapshot().windows)
       if (window.activeMapId && !this.maps.belongs(window.activeMapId, window.spaceId)) {
         const space = this.spaces.space(window.spaceId);
@@ -331,7 +332,9 @@ class AppHost {
     this.mapTitles = setTimeout(() => {
       const operation = this.operations
         .catch(() => undefined)
-        .then(() => this.maps.refreshTitles());
+        .then(async () => {
+          if (await this.maps.refresh()) await invoke("host_changed");
+        });
       this.operations = operation;
       void operation.catch((error) => this.documents.fail(error));
     }, 1500);
@@ -583,9 +586,12 @@ class AppHost {
       const listed = this.maps.list(space.id);
       if (![...listed.maps, ...listed.trash].some((map) => map.id === request.mapId))
         throw Error("This map is outside the window's Space.");
-      const map = await this.maps.act(request.mapId, request.action);
+      let kept = 0;
+      const map = await this.maps.act(request.mapId, request.action, (count) => {
+        kept = count;
+      });
       await invoke("host_changed");
-      return { mapId: map.id };
+      return { mapId: map.id, kept };
     }
     if (request.kind === "space-document") {
       const space = this.spaces.space(window.spaceId);

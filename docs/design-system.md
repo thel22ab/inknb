@@ -98,6 +98,8 @@ Node cards use the note material, card radius, and card elevation. They are 220 
 
 Connections use a muted line. Hover and selection use the accent color. Selecting a node or connection dims unrelated connections. Labels sit on a pill over the line. The connection bar groups the label, arrow choice, direction, and removal above the selected line.
 
+Below 45 percent zoom cards show a larger title only and connection labels hide. Below 20 percent cards are plain blocks. Detached and selected cards keep their color. A detached card with a likely match asks about it in its footer. The toolbar shows how many headings need checking.
+
 The map toolbar sits on the canvas with the title, Add headings, Tidy up, Undo, Redo, and options. The zoom bar stays at the lower left. The agent notice is centered at the lower edge and moves above the zoom bar in narrow canvases.
 
 The reader docks at the right above 760 pixels of map width. It defaults to 400 pixels and resizes between 320 and 560. Narrower maps show it as a sheet over a dimmed canvas. Opening it keeps the selected node in view. Escape closes the reader before clearing the selection.

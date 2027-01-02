@@ -69,7 +69,14 @@
 .map-toolbar-actions {
   display: flex;
   flex-shrink: 0;
+  align-items: center;
   gap: var(--space-1);
+}
+.text-button.map-check {
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--warning-wash);
+  color: var(--warning);
 }
 .map-canvas {
   position: absolute;
@@ -295,6 +302,25 @@
 .map-node-handle[data-map-handle="right"] {
   inset-block-start: 50%;
   inset-inline-start: 100%;
+}
+.map-node[data-offscreen] > * {
+  visibility: hidden;
+}
+.map-canvas[data-detail] .map-node-context,
+.map-canvas[data-detail] .map-connection-label {
+  display: none;
+}
+.map-canvas[data-detail] .map-connection-line {
+  vector-effect: non-scaling-stroke;
+}
+.map-canvas[data-detail="far"] .map-node-title {
+  font: var(--weight-heading) var(--map-far-text-size)/var(--map-far-text-height) var(--interface-font);
+}
+.map-canvas[data-detail="overview"] .map-node-title {
+  visibility: hidden;
+}
+.map-canvas[data-detail="overview"] .map-node:not([aria-selected="true"], [data-status="detached"]) {
+  background: var(--line);
 }
 .map-marquee {
   position: absolute;
@@ -534,6 +560,12 @@
   user-select: text;
   -webkit-user-select: text;
 }
+.map-section .outside-section {
+  display: none !important;
+}
+.map-section .native-content > .section-start {
+  margin-block-start: 0;
+}
 .map-reader-connected {
   padding: var(--space-4);
   border-block-start: 1px solid var(--line-soft);
@@ -634,8 +666,12 @@
 }
 .map-confirm-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
+}
+.map-confirm-actions .text-button {
+  white-space: nowrap;
 }
 @container (max-width: 760px) {
   .map-agent-pill {

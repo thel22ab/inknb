@@ -571,6 +571,50 @@ async fn store_map(app: tauri::AppHandle, map: Value) -> Result<(), String> {
     .map_err(|error| error.to_string())?
 }
 
+fn map_history_path(app: &tauri::AppHandle, map_id: &str) -> Result<PathBuf, String> {
+    let identity = uuid::Uuid::parse_str(map_id).map_err(|error| error.to_string())?;
+    Ok(app
+        .state::<DesktopState>()
+        .directory
+        .join("maps")
+        .join(format!("{identity}.history")))
+}
+
+#[tauri::command]
+async fn read_map_history(app: tauri::AppHandle, map_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match fs::read(map_history_path(&app, &map_id)?) {
+            Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn append_map_history(
+    app: tauri::AppHandle,
+    map_id: String,
+    record: Value,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = map_history_path(&app, &map_id)?;
+        let mut line = b"\n".to_vec();
+        serde_json::to_writer(&mut line, &record).map_err(|error| error.to_string())?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        std::io::Write::write_all(&mut file, &line).map_err(|error| error.to_string())?;
+        file.sync_data().map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 fn allocate_document(
     state: State<DesktopState>,
@@ -1932,6 +1976,8 @@ fn main() {
             store_library,
             read_maps,
             store_map,
+            read_map_history,
+            append_map_history,
             allocate_document,
             inspect_files,
             source_fingerprint,

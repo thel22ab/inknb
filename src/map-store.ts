@@ -23,22 +23,18 @@ import type {
   WritingMap,
 } from "./maps";
 import type { NativeDocument } from "./native-schema";
+import { headingTraces, rankHeadings, rememberHeading, returningHeading } from "./heading-history";
+import type { HeadingTrace, TracedHeading } from "./heading-history";
+import { contentChanges, invertChanges, replayHistory, revertChanges } from "./map-history";
+import type { MapRecord, MapStep } from "./map-history";
 import { toolSchemas } from "./tool-contract";
 
 const restorePointLimit = 20;
-const historyLimit = 100;
-
-type PointStatuses = Record<string, MapRestorePoint["status"]>;
-
-interface HistoryEntry {
-  content: MapContent;
-  statuses: PointStatuses;
-}
 
 interface StoredMap {
   map: WritingMap;
-  undo: HistoryEntry[];
-  redo: HistoryEntry[];
+  undo: MapStep[];
+  redo: MapStep[];
 }
 
 export interface MapDocument {
@@ -183,7 +179,11 @@ export class MapStore {
     this.unreadable = stored.unreadable;
     for (const value of stored.maps) {
       const parsed = mapSchema.safeParse(value);
-      if (parsed.success) this.maps.set(parsed.data.id, { map: parsed.data, undo: [], redo: [] });
+      if (parsed.success)
+        this.maps.set(parsed.data.id, {
+          map: parsed.data,
+          ...replayHistory(await this.storedHistory(parsed.data.id)),
+        });
       else
         this.unreadable.push({
           id: String((value as { id?: unknown }).id),
@@ -194,6 +194,23 @@ export class MapStore {
       this.library.fail(
         `${plural(this.unreadable.length, "map file")} could not be read. The original files are unchanged in the maps folder.`,
       );
+  }
+
+  private async storedHistory(mapId: string): Promise<string> {
+    try {
+      return z.string().parse(await invoke("read_map_history", { mapId }));
+    } catch (error) {
+      this.library.fail(error);
+      return "";
+    }
+  }
+
+  private async remember(mapId: string, record: MapRecord): Promise<void> {
+    try {
+      await invoke("append_map_history", { mapId, record });
+    } catch (error) {
+      this.library.fail(error);
+    }
   }
 
   private entry(mapId: string): StoredMap {
@@ -208,19 +225,67 @@ export class MapStore {
     return entry;
   }
 
+  private traced(map: WritingMap): WritingMap {
+    const traces = { ...map.traces };
+    let changed = false;
+    for (const node of map.nodes) {
+      const content = this.library.document(node.documentId)?.content;
+      const trace = headingTraces(content).get(node.headingId);
+      if (!trace || (!trace.title && !trace.body)) continue;
+      const key = headingKey(node);
+      const history = traces[key] ?? [];
+      const next = rememberHeading(history, trace);
+      if (next === history) continue;
+      traces[key] = next;
+      changed = true;
+    }
+    return changed ? { ...map, traces } : map;
+  }
+
   private async commit(entry: StoredMap, map: WritingMap): Promise<void> {
-    await invoke("store_map", { map });
-    entry.map = map;
+    const next = this.traced(map);
+    await invoke("store_map", { map: next });
+    entry.map = next;
   }
 
-  private statuses(map: WritingMap): PointStatuses {
-    return Object.fromEntries(map.restorePoints.map((point) => [point.id, point.status]));
+  private spaceHeadings(spaceId: string): TracedHeading[] {
+    return this.library.spaceDocuments(spaceId).flatMap((documentId) => {
+      const document = this.library.document(documentId);
+      return document && !document.deletionId
+        ? [...headingTraces(document.content)].map(([headingId, trace]) => ({
+            documentId,
+            headingId,
+            trace,
+          }))
+        : [];
+    });
   }
 
-  private withStatuses(map: WritingMap, statuses: PointStatuses): MapRestorePoint[] {
-    return map.restorePoints.map((point) => {
-      const status = statuses[point.id] ?? "undone";
-      return { ...point, status: point.status === "dismissed" && status === "open" ? "dismissed" : status };
+  private history(map: WritingMap, node: MapNode): HeadingTrace[] {
+    return (
+      map.traces[headingKey(node)] ?? [
+        {
+          title: node.title,
+          level: node.level,
+          parent: null,
+          previous: null,
+          next: null,
+          body: "",
+          words: [],
+        },
+      ]
+    );
+  }
+
+  private withStatuses(
+    points: MapRestorePoint[],
+    changes: MapStep["points"],
+    direction: "before" | "after",
+  ): MapRestorePoint[] {
+    return points.map((point) => {
+      const status = changes.find((change) => change.id === point.id)?.[direction];
+      if (!status || (point.status === "dismissed" && status === "open")) return point;
+      return { ...point, status };
     });
   }
 
@@ -234,10 +299,40 @@ export class MapStore {
   }
 
   private async record(entry: StoredMap, next: WritingMap): Promise<void> {
-    const previous = { content: mapContent(entry.map), statuses: this.statuses(entry.map) };
+    const previous = new Map(entry.map.restorePoints.map((point) => [point.id, point.status]));
+    const step: MapStep = {
+      changes: contentChanges(mapContent(entry.map), mapContent(next)),
+      points: next.restorePoints.flatMap((point) => {
+        const before = previous.get(point.id) ?? "undone";
+        return before === point.status ? [] : [{ id: point.id, before, after: point.status }];
+      }),
+    };
     await this.commit(entry, next);
-    entry.undo = [...entry.undo, previous].slice(-historyLimit);
+    if (!step.changes.length && !step.points.length) return;
+    entry.undo.push(step);
     entry.redo = [];
+    await this.remember(next.id, { kind: "step", ...step });
+  }
+
+  private async travel(entry: StoredMap, direction: "undo" | "redo"): Promise<void> {
+    const source = direction === "undo" ? entry.undo : entry.redo;
+    const destination = direction === "undo" ? entry.redo : entry.undo;
+    const step = source.at(-1);
+    if (!step) return;
+    const changes = direction === "undo" ? step.changes : invertChanges(step.changes);
+    const next = this.changed(
+      entry.map,
+      revertChanges(mapContent(entry.map), changes, false).content,
+    );
+    next.restorePoints = this.withStatuses(
+      entry.map.restorePoints,
+      step.points,
+      direction === "undo" ? "before" : "after",
+    );
+    await this.commit(entry, next);
+    source.pop();
+    destination.push(step);
+    await this.remember(next.id, { kind: direction });
   }
 
   list(spaceId: string): { maps: WritingMap[]; trash: WritingMap[] } {
@@ -261,6 +356,19 @@ export class MapStore {
 
   private resolve(map: WritingMap): ResolvedMapNode[] {
     const members = new Set(this.library.spaceDocuments(map.spaceId));
+    const used = new Set(map.nodes.map(headingKey));
+    let unused: TracedHeading[] | null = null;
+    const matches = (node: MapNode) => {
+      unused ??= this.spaceHeadings(map.spaceId).filter((heading) => !used.has(headingKey(heading)));
+      return rankHeadings(node, this.history(map, node), unused).map(({ heading, likely }) => ({
+        documentId: heading.documentId,
+        headingId: heading.headingId,
+        title: heading.trace.title,
+        level: heading.trace.level,
+        documentTitle: this.library.document(heading.documentId)!.title,
+        likely,
+      }));
+    };
     return map.nodes.map((node) => {
       const document = this.library.document(node.documentId);
       const heading = document
@@ -286,27 +394,64 @@ export class MapStore {
         occurrence: heading?.occurrence ?? null,
         deletionId: document?.deletionId ?? null,
         status,
+        matches: status === "detached" ? matches(node) : [],
       };
     });
   }
 
-  private access(map: WritingMap): "read" | "edit" {
-    return map.agentAccess ?? (this.library.agentEdits() ? "edit" : "read");
+  private defaultAccess(): "read" | "edit" {
+    return this.library.agentEdits() ? "edit" : "read";
   }
 
-  async refreshTitles(): Promise<void> {
+  private access(map: WritingMap): "read" | "edit" {
+    return map.agentAccess ?? this.defaultAccess();
+  }
+
+  private reattached(map: WritingMap): WritingMap {
+    const resolved = this.resolve(map);
+    const lost = ({ status, title }: ResolvedMapNode) =>
+      status === "detached" || (status === "attached" && !title);
+    if (!resolved.some(lost)) return map;
+    const headings = this.spaceHeadings(map.spaceId).filter((heading) => heading.trace.title);
+    const used = new Set(map.nodes.map(headingKey));
+    let changed = false;
+    const nodes = map.nodes.map((node, index): MapNode => {
+      if (!lost(resolved[index])) return node;
+      const found = returningHeading(node, map.traces[headingKey(node)] ?? [], headings);
+      if (!found || used.has(headingKey(found))) return node;
+      used.add(headingKey(found));
+      changed = true;
+      return {
+        ...node,
+        documentId: found.documentId,
+        headingId: found.headingId,
+        title: found.trace.title,
+        level: found.trace.level,
+        documentTitle: this.library.document(found.documentId)!.title,
+      };
+    });
+    return changed ? { ...map, nodes, revision: map.revision + 1 } : map;
+  }
+
+  async refresh(): Promise<boolean> {
+    let changed = false;
     for (const entry of this.maps.values()) {
       if (entry.map.trash) continue;
-      const resolved = this.resolve(entry.map);
-      const nodes = entry.map.nodes.map((node, index): MapNode => {
+      const map = this.reattached(entry.map);
+      const resolved = this.resolve(map);
+      const nodes = map.nodes.map((node, index): MapNode => {
         const { title, level, documentTitle } = resolved[index];
         return title === node.title && level === node.level && documentTitle === node.documentTitle
           ? node
           : { ...node, title, level, documentTitle };
       });
-      if (nodes.some((node, index) => node !== entry.map.nodes[index]))
-        await this.commit(entry, { ...entry.map, nodes });
+      const titled = nodes.some((node, index) => node !== map.nodes[index]) ? { ...map, nodes } : map;
+      const next = this.traced(titled);
+      if (next === entry.map) continue;
+      await this.commit(entry, next);
+      changed = true;
     }
+    return changed;
   }
 
   snapshot(mapId: string): MapSnapshot {
@@ -323,9 +468,10 @@ export class MapStore {
       effectiveAccess: this.access(map),
       canUndo: undo.length > 0,
       canRedo: redo.length > 0,
-      points: map.restorePoints.map(({ before: _before, after, ...point }) => ({
+      points: map.restorePoints.map(({ before: _before, after, changes, ...point }) => ({
         ...point,
         laterEdits: after !== current,
+        removable: Boolean(changes),
       })),
     };
   }
@@ -370,12 +516,17 @@ export class MapStore {
       restorePoints: [],
       ...content,
     });
-    await invoke("store_map", { map });
-    this.maps.set(map.id, { map, undo: [], redo: [] });
-    return map;
+    const traced = this.traced(map);
+    await invoke("store_map", { map: traced });
+    this.maps.set(map.id, { map: traced, undo: [], redo: [] });
+    return traced;
   }
 
-  async act(mapId: string, action: MapAction): Promise<WritingMap> {
+  async act(
+    mapId: string,
+    action: MapAction,
+    onKept?: (kept: number) => void,
+  ): Promise<WritingMap> {
     if (action.kind === "restore") {
       const entry = this.entry(mapId);
       if (entry.map.trash)
@@ -423,18 +574,7 @@ export class MapStore {
       )
         await this.record(entry, this.changed(map, content));
     }
-    if (action.kind === "undo" || action.kind === "redo") {
-      const source = action.kind === "undo" ? entry.undo : entry.redo;
-      const destination = action.kind === "undo" ? entry.redo : entry.undo;
-      const target = source.at(-1);
-      if (!target) return map;
-      const current = { content: mapContent(map), statuses: this.statuses(map) };
-      const next = this.changed(map, target.content);
-      next.restorePoints = this.withStatuses(map, target.statuses);
-      await this.commit(entry, next);
-      source.pop();
-      destination.push(current);
-    }
+    if (action.kind === "undo" || action.kind === "redo") await this.travel(entry, action.kind);
     if (action.kind === "access")
       await this.commit(entry, { ...map, agentAccess: action.access });
     if (action.kind === "delete")
@@ -458,6 +598,17 @@ export class MapStore {
         position >= index ? { ...point, status: "undone" } : point,
       );
       await this.record(entry, next);
+    }
+    if (action.kind === "revert-point") {
+      const point = map.restorePoints.find((candidate) => candidate.id === action.pointId);
+      if (!point?.changes) throw Error("This agent change can no longer be removed on its own.");
+      const reverted = revertChanges(mapContent(map), point.changes, true);
+      const next = this.changed(map, reverted.content);
+      next.restorePoints = map.restorePoints.map((candidate) =>
+        candidate.id === point.id ? { ...candidate, status: "undone" } : candidate,
+      );
+      await this.record(entry, next);
+      onKept?.(reverted.kept);
     }
     return entry.map;
   }
@@ -493,7 +644,9 @@ export class MapStore {
       agentAccess: this.access(map),
       handArranged: map.arranged,
       updatedAt: map.updatedAt,
-      nodes: nodes.map(({ deletionId: _deletionId, ...node }) => node),
+      nodes: nodes.map(({ deletionId: _deletionId, matches, ...node }) =>
+        node.status === "detached" ? { ...node, matches } : node,
+      ),
       connections: map.connections.map((connection) => ({
         ...connection,
         description: connectionSentence(connection, named),
@@ -542,6 +695,7 @@ export class MapStore {
       const parsed = toolSchemas.map_create.parse(parameters);
       const spaceId = parsed.spaceId ?? defaultSpaceId;
       if (!this.library.spaces().includes(spaceId)) throw Error("This Space is unavailable.");
+      this.requireAccess(this.defaultAccess(), agentId);
       const nodes: MapNode[] = [];
       for (const node of parsed.nodes ?? []) {
         const reference = this.reference(spaceId, node.documentId, node.headingId);
@@ -582,7 +736,7 @@ export class MapStore {
     if (method === "map_restore") {
       const parsed = toolSchemas.map_restore.parse(parameters);
       const { map } = this.entry(parsed.mapId);
-      this.requireAccess(map, agentId);
+      this.requireAccess(this.access(map), agentId);
       if (map.trash?.deletionId !== parsed.deletionId)
         throw Error("The Trash entry changed. Read maps_list before restoring this map.");
       return this.describe(await this.act(parsed.mapId, { kind: "restore" }));
@@ -590,7 +744,7 @@ export class MapStore {
     if (method === "map_delete") {
       const parsed = toolSchemas.map_delete.parse(parameters);
       const { map } = this.live(parsed.mapId);
-      this.requireAccess(map, agentId);
+      this.requireAccess(this.access(map), agentId);
       this.requireRevision(map, parsed.revision);
       const deleted = await this.act(parsed.mapId, { kind: "delete" });
       return { mapId: deleted.id, ...deleted.trash };
@@ -599,12 +753,12 @@ export class MapStore {
     throw Error("This map operation is unavailable.");
   }
 
-  private requireAccess(map: WritingMap, agentId?: string): string {
+  private requireAccess(access: "read" | "edit", agentId?: string): string {
     const agent = this.library.agentName(agentId);
     if (!agent)
       throw Error("Connect your named agent with agent_connect before changing a map.");
-    if (this.access(map) !== "edit")
-      throw Error("The writer has not allowed agents to edit this map. Ask the writer to change map access.");
+    if (access !== "edit")
+      throw Error("The writer has not allowed agents to change maps. Ask the writer to change map access.");
     return agent;
   }
 
@@ -617,7 +771,7 @@ export class MapStore {
     const parsed = toolSchemas.map_update.parse(parameters);
     const entry = this.live(parsed.mapId);
     const map = entry.map;
-    const agent = this.requireAccess(map, agentId);
+    const agent = this.requireAccess(this.access(map), agentId);
     this.requireRevision(map, parsed.revision);
     const before = mapContent(map);
     let content = before;
@@ -717,6 +871,7 @@ export class MapStore {
       status: "open",
       before,
       after: contentKey(content),
+      changes: contentChanges(before, content),
       nodeIds: content.nodes
         .filter((node) => previousNodes.get(node.id) !== headingKey(node))
         .map((node) => node.id),

@@ -31,6 +31,7 @@ import type {
 } from "./domain";
 import { captureAnchor, mapAnchor } from "./domain";
 import type { DocumentSession } from "./session";
+import { titledHeadingIdentities } from "./heading-clipboard";
 
 const operationSchema = z.record(z.string(), z.literal("applied"));
 
@@ -154,12 +155,15 @@ export class NativeDocumentModel {
         if (!transactions.some((transaction) => transaction.docChanged))
           return null;
         const used = new Set<string>();
+        const titled = titledHeadingIdentities(state.doc);
         const transaction = state.tr;
         state.doc.descendants((node, position) => {
           if (node.isText) return;
+          const holdsTitle = node.type.name === "heading" && node.content.size > 0;
           const identity =
             typeof node.attrs.identity === "string" &&
-            !used.has(node.attrs.identity)
+            !used.has(node.attrs.identity) &&
+            (holdsTitle || !titled.has(node.attrs.identity))
               ? node.attrs.identity
               : crypto.randomUUID();
           used.add(identity);

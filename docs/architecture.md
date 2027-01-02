@@ -146,17 +146,21 @@ The agreed verbatim and presentation requirements appear in [product direction](
 
 Node maps are a `long-term` design. A map belongs to one Space. Its nodes reference document headings by document and heading identity. Its connections store two node identities, an optional label, and an arrow of none, forward, or both. Maps hold no prose. Editing a map never changes a document.
 
-Each map is one versioned JSON file in the app's `maps` directory. The host owns every map, its revision, and its Undo history. Windows send operations and apply them immediately to their own copy. The host applies the same operations in order and publishes the result. Operations are safe to repeat. Two windows showing one map share its content and Undo. Each window owns its camera, selection, and reader state. Undo history lasts until the app closes.
+Each map is one versioned JSON file in the app's `maps` directory, with an append-only history file beside it. The host owns every map, its revision, and its Undo history. Windows send operations and apply them immediately to their own copy. The host applies the same operations in order and publishes the result. Operations are safe to repeat. Two windows showing one map share its content and Undo. Each window owns its camera, selection, and reader state. Undo history survives restart. Each step records only the nodes, connections, and fields it changed. The host writes the map before it appends the step.
 
-Heading identities survive renames, level changes, moves, and body edits, including source edits made while the app is closed. An ambiguous match receives a new identity instead of a guess. A heading keeps its identity when it becomes a paragraph and when that paragraph becomes a heading again.
+Heading identities survive renames, level changes, moves, and body edits, including source edits made while the app is closed. An ambiguous match receives a new identity instead of a guess. A heading keeps its identity when it becomes a paragraph and when that paragraph becomes a heading again. A cut or dragged heading keeps its identity. A copy receives a new one.
+
+A map remembers recent versions of each mapped heading: title, level, neighbouring titles, and a fingerprint of the section text. It stores no prose. A detached node reconnects on its own only when the same section returns. Otherwise the map lists likely headings and the writer chooses.
 
 A node is attached while its identity belongs to a heading. It is detached when the document no longer has that heading. It is unavailable when the document is in Trash or outside the Space. Detached and unavailable nodes keep their last title, position, and connections. They recover automatically when the heading or document returns. Detaching appears only on the map.
 
-The reader renders the section from native document nodes with the document's schema and node views. It is read-only and follows live edits. It shows aside highlights. It does not show inline suggestion markers or the table aside button. Suggestion review and replies stay in the document. Comments use the document session, composer, recipients, and anchors. An aside created in the reader is a document aside.
+The reader shows the whole native document with everything outside the section hidden. It shares the editor's node views and decorations. It is read-only and follows live edits. It shows aside highlights, suggested changes, and the table aside button. Accepting and dismissing suggestions and replies stay in the document. Comments use the document session, composer, recipients, and anchors. An aside created in the reader is a document aside.
 
-Agent updates are atomic and need a current revision. The host saves a restore point before each batch in the map file. Maps keep the latest 20 restore points across restarts. Restoring warns when later edits would also be removed. Restoring is an Undo step. New nodes use open space near their connections. Agents cannot tidy a map after the writer moves a node.
+Agent updates are atomic and need a current revision. The host saves a restore point before each batch in the map file. Maps keep the latest 20 restore points across restarts. The writer can remove one agent change and keep later work, or restore the whole earlier map. Restoring warns when later edits would also be removed. Both are Undo steps. New nodes use open space near their connections. Agents cannot tidy a map after the writer moves a node.
 
-Maps follow `agent_edits` unless the map has an override. The override is a human control and is unavailable to agent interface tools. Deleting and restoring a map use the same access. Deleted maps stay in Trash and return through Restore deleted map.
+Maps follow `agent_edits` unless the map has an override. Creating a map follows `agent_edits`. The override is a human control and is unavailable to agent interface tools. Deleting and restoring a map use the same access. Deleted maps stay in Trash and return through Restore deleted map.
+
+Zoom goes as far out as Fit needs, and cards simplify as they shrink. Cards far outside the window skip drawing their text but stay focusable.
 
 Back and Forward record maps and documents in one history. The open map, camera, selection, and reader return after restart.
 

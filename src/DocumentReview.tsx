@@ -64,7 +64,13 @@ export default function DocumentReview({
   return null;
 }
 
-export const InlineSuggestion = memo(function InlineSuggestion({ identity }: { identity: string }) {
+export const InlineSuggestion = memo(function InlineSuggestion({
+  identity,
+  onReview,
+}: {
+  identity: string;
+  onReview?: (proposalId: string) => void;
+}) {
   const session = useAsideSession();
   const state = useAsideSelector(state => ({ path: state.path, text: state.text, format: state.metadata.nativeDocument?.format }), sameFields);
   const queue = useAsideSelector(currentSuggestions, sameItems);
@@ -138,16 +144,18 @@ export const InlineSuggestion = memo(function InlineSuggestion({ identity }: { i
       data-inknb-suggestion={identity}
     >
       <div className="inline-suggestion-heading">
-        <IconButton
-          icon={ChevronDown}
-          label="Collapse suggestion"
-          agentControl={`proposal.collapse:${identity}`}
-          onPress={() =>
-            selected.threadId
-              ? session.collapseThread(selected.threadId)
-              : session.update({ reviewProposalId: null })
-          }
-        />
+        {!onReview && (
+          <IconButton
+            icon={ChevronDown}
+            label="Collapse suggestion"
+            agentControl={`proposal.collapse:${identity}`}
+            onPress={() =>
+              selected.threadId
+                ? session.collapseThread(selected.threadId)
+                : session.update({ reviewProposalId: null })
+            }
+          />
+        )}
         <span>Suggested change</span>
         <Button
           className="text-button"
@@ -166,48 +174,60 @@ export const InlineSuggestion = memo(function InlineSuggestion({ identity }: { i
       {!original && !selected.replacement && (
         <p className="quiet-note">Delete this passage</p>
       )}
-      <div className="inline-suggestion-actions">
-        <Button
-          className="primary-button"
-          isDisabled={busy}
-          onPress={() => void decide(true)}
-          data-inknb-control={`proposal.accept:${identity}`}
-        >
-          <Check size={15} aria-hidden="true" /> Accept
-        </Button>
-        <Button
-          className="text-button"
-          isDisabled={busy}
-          onPress={() => void decide(false)}
-          data-inknb-control={`proposal.dismiss:${identity}`}
-        >
-          Dismiss
-        </Button>
-        <div className="review-navigation">
-          <span>
-            {index + 1} of {queue.length}
-          </span>
-          <IconButton
-            icon={ChevronLeft}
-            label="Previous suggestion"
-            disabled={busy || queue.length < 2}
-            onPress={() =>
-              reviewSuggestion(
-                queue[(index - 1 + queue.length) % queue.length].id,
-                session,
-              )
-            }
-          />
-          <IconButton
-            icon={ChevronRight}
-            label="Next suggestion"
-            disabled={busy || queue.length < 2}
-            onPress={() =>
-              reviewSuggestion(queue[(index + 1) % queue.length].id, session)
-            }
-          />
+      {onReview ? (
+        <div className="inline-suggestion-actions">
+          <Button
+            className="text-button"
+            onPress={() => onReview(identity)}
+            data-inknb-control={`map.reader.review:${identity}`}
+          >
+            Review in document
+          </Button>
         </div>
-      </div>
+      ) : (
+        <div className="inline-suggestion-actions">
+          <Button
+            className="primary-button"
+            isDisabled={busy}
+            onPress={() => void decide(true)}
+            data-inknb-control={`proposal.accept:${identity}`}
+          >
+            <Check size={15} aria-hidden="true" /> Accept
+          </Button>
+          <Button
+            className="text-button"
+            isDisabled={busy}
+            onPress={() => void decide(false)}
+            data-inknb-control={`proposal.dismiss:${identity}`}
+          >
+            Dismiss
+          </Button>
+          <div className="review-navigation">
+            <span>
+              {index + 1} of {queue.length}
+            </span>
+            <IconButton
+              icon={ChevronLeft}
+              label="Previous suggestion"
+              disabled={busy || queue.length < 2}
+              onPress={() =>
+                reviewSuggestion(
+                  queue[(index - 1 + queue.length) % queue.length].id,
+                  session,
+                )
+              }
+            />
+            <IconButton
+              icon={ChevronRight}
+              label="Next suggestion"
+              disabled={busy || queue.length < 2}
+              onPress={() =>
+                reviewSuggestion(queue[(index + 1) % queue.length].id, session)
+              }
+            />
+          </div>
+        </div>
+      )}
       {error && (
         <p className="review-error" role="alert">
           {error}
