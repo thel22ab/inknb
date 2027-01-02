@@ -28,7 +28,7 @@ import { currentSuggestions, pendingSuggestions, reviewSuggestion } from "./sugg
 
 export const compactLibraryWidth = 980;
 
-type CommandSurface = "commands" | "project-search" | "agents" | "decisions" | "resources" | "history";
+type CommandSurface = "commands" | "project-search" | "agents" | "decisions" | "resources" | "history" | "new-space";
 
 class WindowWorkspace implements DocumentHost {
   private state: Library & {
@@ -468,7 +468,7 @@ class WindowWorkspace implements DocumentHost {
     }
   }
   async command(command: string): Promise<void> {
-    if (command === "commands" || command === "project-search" || command === "agents" || command === "decisions" || command === "resources" || command === "history") {
+    if (command === "commands" || command === "project-search" || command === "agents" || command === "decisions" || command === "resources" || command === "history" || command === "new-space") {
       activity.update({ open: false });
       this.update({ commandSurface: command });
       return;

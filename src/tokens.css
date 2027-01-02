@@ -126,6 +126,7 @@
   --control-title-size: 14px;
   --control-title-line-height: 20px;
   --writing-width: 620px;
+  --writing-scale: 1;
   --document-column-inset: 104px;
   --feedback: 120ms;
   --reveal: 220ms;

@@ -13,6 +13,7 @@ import { X } from "lucide-react";
 import { useDocumentSession, useSessionSelector, sameFields } from "./use-session";
 import { documentOutline } from "./document-structure";
 import { workspace } from "./window-workspace";
+import { writingScale } from "./writing-scale";
 
 export default memo(function DocumentOutline({ active }: { active: boolean }) {
   const session = useDocumentSession();
@@ -53,7 +54,7 @@ export default memo(function DocumentOutline({ active }: { active: boolean }) {
       for (const entry of entries) {
         if (entry.target === element) {
           const reserved = element.closest<HTMLElement>(".document-body")?.dataset.asidesReserved === "true";
-          const proseWidth = state.preferences.line_width + Number.parseFloat(getComputedStyle(element).getPropertyValue("--document-column-inset"));
+          const proseWidth = state.preferences.line_width * writingScale(state.preferences) + Number.parseFloat(getComputedStyle(element).getPropertyValue("--document-column-inset"));
           setAvailableWidth(reserved ? Math.min(entry.contentRect.width, proseWidth) : entry.contentRect.width);
         }
         if (entry.target === viewport) setViewportHeight(entry.contentRect.height);
@@ -62,7 +63,7 @@ export default memo(function DocumentOutline({ active }: { active: boolean }) {
     observer.observe(element);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [active, visible, state.pageVisible, state.preferences.line_width, headings.length]);
+  }, [active, visible, state.pageVisible, state.preferences.line_width, state.preferences.font_size, headings.length]);
   useEffect(() => {
     const viewport =
       container.current?.closest<HTMLElement>(".document-scroll");

@@ -36,9 +36,11 @@ import DocumentReview from "./DocumentReview";
 import LinkedResources from "./LinkedResources";
 import IconButton from "./IconButton";
 import { preserveReadingPosition } from "./reading-position";
+import { writingScale } from "./writing-scale";
 import CommandPalette from "./CommandPalette";
 import LinkEditor from "./LinkEditor";
 import PdfExportDialog from "./PdfExportDialog";
+import CreateSpaceDialog from "./CreateSpaceDialog";
 import PassageAnnotations from "./PassageAnnotations";
 import LinkPreview from "./LinkPreview";
 import ImageViewer from "./ImageViewer";
@@ -211,7 +213,11 @@ function App() {
       );
       document.documentElement.style.setProperty(
         "--writing-width",
-        `${library.preferences.line_width}px`,
+        `${library.preferences.line_width * writingScale(library.preferences)}px`,
+      );
+      document.documentElement.style.setProperty(
+        "--writing-scale",
+        String(writingScale(library.preferences)),
       );
       view?.requestMeasure();
     });
@@ -350,6 +356,7 @@ function App() {
         <CommandPalette session={workspace.active} />
         <LinkEditor />
         <PdfExportDialog />
+        <CreateSpaceDialog open={library.commandSurface === "new-space"} onOpenChange={open => workspace.update({ commandSurface: open ? "new-space" : null })} />
         <DecisionsPanel open={library.commandSurface === "decisions"} onOpenChange={open => workspace.update({ commandSurface: open ? "decisions" : null })} />
         <ActivityCenter />
         {!library.activeId && (

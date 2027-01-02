@@ -39,7 +39,7 @@ All keys are optional. Omitted keys use the values above. Unknown keys and unsup
 | `appearance`       | `system`, `light`, `dark`          | Color appearance                                                          |
 | `typeface`         | `editorial`, `system`, `monospace` | Writing typeface                                                          |
 | `font_size`        | 14 through 28                      | Writing size in pixels                                                    |
-| `line_width`       | 440 through 820                    | Maximum writing column width in pixels                                    |
+| `line_width`       | 440 through 820                    | Maximum writing column width in pixels at the default text size           |
 | `reduce_motion`    | Boolean                            | Disables positional animation when true                                   |
 | `autosave`         | Boolean                            | Saves documents automatically when true                                   |
 | `agent_edits`      | Boolean                            | Default agent edit access for documents without an override               |
@@ -102,7 +102,7 @@ Agents read `configuration_read` and write the desired `[outline]` values throug
 
 ## Text size shortcuts
 
-Command-plus or Command-equals enlarges document text by one pixel. Command-minus reduces it by one pixel. Command-zero resets the size to 17 pixels. The existing 14 through 28 pixel limits apply. These commands save `font_size` and apply across writing windows. Other configuration fields and comments remain intact.
+Command-plus or Command-equals enlarges document text by one pixel. Command-minus reduces it by one pixel. Command-zero resets the size to 17 pixels. The writing column and images scale with the text. The existing 14 through 28 pixel limits apply. These commands save `font_size` and apply across writing windows. Other configuration fields and comments remain intact.
 
 ## Keyboard shortcuts
 

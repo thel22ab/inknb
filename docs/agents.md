@@ -105,7 +105,7 @@ Use `library_list` to find documents and collections. `document_create` creates 
 
 Use `library_reorder` to place a document before or after another document. The saved order applies to the sidebar and collection views. Reordering preserves the active document.
 
-Agents manage Spaces. Read `spaces_read` before using `space_create` or `space_update` to set the name, document references, and home document. `space_open` opens a Space in an existing or new window. The writer interface provides a Space switcher and Open in new window.
+Agents and writers can create Spaces. Read `spaces_read` before using `space_create` or `space_update` to set the name, document references, and home document. `space_open` opens a Space in an existing or new window. The writer interface provides a Space switcher, New space, and Open in new window.
 
 `document_read.native.format` reports the saved document format. Use `document_format` with the document identity, current revision, and `text`, `markdown`, `html`, or `latex` to change it. The source text and filename stay intact. The format survives reload, external source edits, and file moves.
 

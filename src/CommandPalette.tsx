@@ -47,6 +47,7 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
     { id: "project-search", label: "Search project…" },
     { id: "sidebar", label: library.sidebarOpen ? "Hide library" : "Show library" },
     { id: "new", label: "New document" },
+    { id: "new-space", label: "New space…" },
     { id: "open", label: "Open document…" },
     { id: "back", label: "Go back", disabled: library.historyIndex <= 0 },
     { id: "forward", label: "Go forward", disabled: library.historyIndex >= library.history.length - 1 },

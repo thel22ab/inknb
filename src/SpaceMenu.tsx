@@ -5,8 +5,9 @@ import {
   MenuItem,
   MenuTrigger,
   Popover,
+  Separator,
 } from "react-aria-components";
-import { ChevronDown, Check, SquareArrowOutUpRight } from "lucide-react";
+import { ChevronDown, Check, Plus, SquareArrowOutUpRight } from "lucide-react";
 import { workspace } from "./window-workspace";
 
 export default function SpaceMenu() {
@@ -30,6 +31,10 @@ export default function SpaceMenu() {
           className="space-menu"
           aria-label="Spaces"
           onAction={(identity) => {
+            if (identity === "new-space") {
+              workspace.update({ commandSurface: "new-space" });
+              return;
+            }
             const spaceId =
               identity === "window" ? state.spaceId : String(identity);
             if (spaceId)
@@ -55,10 +60,19 @@ export default function SpaceMenu() {
               )}
             </MenuItem>
           ))}
+          <Separator className="context-menu-separator" />
+          <MenuItem
+            id="new-space"
+            data-inknb-control="space.new"
+            className="space-menu-item"
+          >
+            <span>New space…</span>
+            <Plus size={15} aria-hidden="true" />
+          </MenuItem>
           <MenuItem
             id="window"
             data-inknb-control="space.new-window"
-            className="space-menu-item space-menu-divider"
+            className="space-menu-item"
           >
             <span>Open in new window</span>
             <SquareArrowOutUpRight size={15} aria-hidden="true" />

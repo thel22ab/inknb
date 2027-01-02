@@ -769,6 +769,9 @@ export class NativeEditor extends NativeDocumentModel {
           image.dataset.nativeImage = String(node.attrs.identity);
           image.contentEditable = "false";
           image.draggable = false;
+          image.addEventListener("load", () => {
+            image.style.setProperty("--image-width", `${image.naturalWidth}px`);
+          });
           const reference = String(node.attrs.src);
           const unsubscribe = observeImageAssets(
             () => session.getWorkingSnapshot().path,
