@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { headingKey, mapConnectionSchema, mapNodeSchema } from "./maps";
+import { headingKey, holds, mapConnectionSchema, mapNodeSchema } from "./maps";
 import type { MapChange, MapConnection, MapContent, MapNode } from "./maps";
 import { mapChangeSchema } from "./maps";
 
@@ -23,6 +23,14 @@ export type MapRecord = z.infer<typeof recordSchema>;
 
 function samePosition(first: MapNode, second: MapNode): boolean {
   return first.x === second.x && first.y === second.y;
+}
+
+function sameParent(first: MapNode, second: MapNode): boolean {
+  return first.parentId === second.parentId;
+}
+
+function sameRoute(first: MapConnection, second: MapConnection): boolean {
+  return JSON.stringify(first.route) === JSON.stringify(second.route);
 }
 
 function sameAttachment(first: MapNode, second: MapNode): boolean {
@@ -58,13 +66,18 @@ export function contentChanges(before: MapContent, after: MapContent): MapChange
     ...entityChanges(
       before.nodes,
       after.nodes,
-      (first, second) => samePosition(first, second) && sameAttachment(first, second),
+      (first, second) =>
+        samePosition(first, second) && sameParent(first, second) && sameAttachment(first, second),
     ).map((change) => ({
       kind: "node" as const,
       before: change.before && plainNode(change.before),
       after: change.after && plainNode(change.after),
     })),
-    ...entityChanges(before.connections, after.connections, sameConnection).map((change) => ({
+    ...entityChanges(
+      before.connections,
+      after.connections,
+      (first, second) => sameConnection(first, second) && sameRoute(first, second),
+    ).map((change) => ({
       kind: "connection" as const,
       before: change.before && plainConnection(change.before),
       after: change.after && plainConnection(change.after),
@@ -105,25 +118,56 @@ export function revertChanges(
     if (editedSince(!sameConnection(current, after))) kept += 1;
     else connections.delete(after.id);
   }
+  const laterParents = new Map<string, string | null>();
+  for (const change of changes) {
+    if (change.kind !== "node" || !change.before || !change.after) continue;
+    const { before, after } = change;
+    const current = nodes.get(after.id);
+    if (!current || sameParent(before, after)) continue;
+    if (editedSince(!sameParent(current, after) && !sameParent(current, before))) {
+      kept += 1;
+      continue;
+    }
+    laterParents.set(current.id, current.parentId);
+    nodes.set(current.id, { ...current, parentId: before.parentId });
+  }
+  const added = new Map(
+    changes.flatMap((change) =>
+      change.kind === "node" && !change.before && change.after && nodes.has(change.after.id)
+        ? [[change.after.id, change.after] as const]
+        : [],
+    ),
+  );
+  const removable = new Set(added.keys());
+  for (let size = -1; size !== removable.size; ) {
+    size = removable.size;
+    for (const id of removable) {
+      const current = nodes.get(id)!;
+      const after = added.get(id)!;
+      const linked =
+        [...connections.values()].some(
+          (connection) => connection.from === id || connection.to === id,
+        ) || [...nodes.values()].some((node) => node.parentId === id && !removable.has(node.id));
+      if (
+        editedSince(
+          linked ||
+            !samePosition(current, after) ||
+            !sameParent(current, after) ||
+            !sameAttachment(current, after),
+        )
+      )
+        removable.delete(id);
+    }
+  }
+  kept += added.size - removable.size;
+  for (const id of removable) {
+    nodes.delete(id);
+    for (const connection of connections.values())
+      if (connection.from === id || connection.to === id) connections.delete(connection.id);
+  }
   for (const change of changes) {
     if (change.kind !== "node") continue;
     const { before, after } = change;
-    if (!before && after) {
-      const current = nodes.get(after.id);
-      if (!current) continue;
-      const linked = [...connections.values()].some(
-        (connection) => connection.from === after.id || connection.to === after.id,
-      );
-      if (editedSince(linked || !samePosition(current, after) || !sameAttachment(current, after))) {
-        kept += 1;
-        continue;
-      }
-      nodes.delete(after.id);
-      for (const connection of connections.values())
-        if (connection.from === after.id || connection.to === after.id)
-          connections.delete(connection.id);
-      continue;
-    }
     if (before && !after) {
       if (nodes.has(before.id)) continue;
       if (taken(before)) kept += 1;
@@ -177,6 +221,11 @@ export function revertChanges(
         conflicted = true;
       else next = { ...next, [field]: before[field] };
     }
+    if (
+      !sameRoute(before, after) &&
+      !editedSince(!sameRoute(current, after) && !sameRoute(current, before))
+    )
+      next = { ...next, route: before.route };
     if (!sameEnds(before, after)) {
       if (editedSince(!sameEnds(current, after) && !sameEnds(current, before))) conflicted = true;
       else if (nodes.has(before.from) && nodes.has(before.to))
@@ -195,6 +244,15 @@ export function revertChanges(
       if (!editedSince(arranged !== change.after)) arranged = change.before;
     }
   }
+  for (const [id, parentId] of laterParents) {
+    const node = nodes.get(id);
+    if (!node?.parentId || (nodes.has(node.parentId) && !holds(nodes, id, id))) continue;
+    nodes.set(id, { ...node, parentId });
+    kept += 1;
+  }
+  for (const node of nodes.values())
+    if (node.parentId && (!nodes.has(node.parentId) || holds(nodes, node.id, node.id)))
+      nodes.set(node.id, { ...node, parentId: null });
   return {
     content: {
       title,

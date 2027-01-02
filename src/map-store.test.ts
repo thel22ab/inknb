@@ -225,7 +225,7 @@ describe("saved Undo", () => {
       operations: [
         {
           kind: "add-connection",
-          connection: { id: crypto.randomUUID(), from: soil.id, to: water.id, label: "", arrow: "none" },
+          connection: { id: crypto.randomUUID(), from: soil.id, to: water.id, label: "", arrow: "none", route: null },
         },
       ],
     });

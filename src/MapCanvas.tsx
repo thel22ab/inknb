@@ -2,11 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import MapConnectionBar from "./MapConnectionBar";
 import { MapConnectionLabel, MapConnectionLine } from "./MapConnectionLine";
-import MapNodeCard from "./MapNodeCard";
-import { mapEdges, mapNodeHeight, mapNodeWidth, sidePoint } from "./map-layout";
-import type { MapPoint } from "./map-layout";
+import MapNodeCard, { MapContainerFrame } from "./MapNodeCard";
+import {
+  containerIds,
+  makeRoom,
+  mapEdges,
+  mapFrames,
+  mapNodeHeight,
+  mapNodeWidth,
+  sidePoint,
+} from "./map-layout";
+import type { MapBounds, MapFrames, MapPlace, MapPoint } from "./map-layout";
 import { showContextMenu } from "./context-menu";
-import { connectionSentence, nodeTitle } from "./maps";
+import { connectionSentence, nodeTitle, withContents } from "./maps";
 import type { MapOperation, MapSnapshot, ResolvedMapNode } from "./maps";
 import { ShortcutResolver } from "./shortcuts";
 import type { MapCameraControl } from "./use-map-camera";
@@ -20,9 +28,24 @@ type Side = "top" | "right" | "bottom" | "left";
 type Gesture =
   | { kind: "pan"; left: number; top: number }
   | { kind: "press"; nodeId: string; left: number; top: number; shift: boolean }
-  | { kind: "move"; nodeIds: string[]; start: MapPoint; delta: MapPoint }
+  | {
+      kind: "move";
+      topIds: string[];
+      nodeIds: string[];
+      anchorId: string;
+      start: MapPoint;
+      delta: MapPoint;
+    }
   | { kind: "connect"; nodeId: string; side: Side; point: MapPoint; targetId: string | null }
-  | { kind: "marquee"; start: MapPoint; end: MapPoint; left: number; top: number; moved: boolean; base: ReadonlySet<string> };
+  | {
+      kind: "marquee";
+      start: MapPoint;
+      end: MapPoint;
+      left: number;
+      top: number;
+      moved: boolean;
+      base: ReadonlySet<string>;
+    };
 
 export interface MapSelection {
   nodeIds: ReadonlySet<string>;
@@ -31,17 +54,90 @@ export interface MapSelection {
 
 const noNodes: ReadonlySet<string> = new Set();
 
-function readingOrder(nodes: readonly ResolvedMapNode[]): ResolvedMapNode[] {
-  const row = (node: MapPoint) => Math.round(node.y / (mapNodeHeight / 2));
-  return [...nodes].sort(
-    (first, second) => row(first) - row(second) || first.x - second.x,
-  );
+export function topMostNodes(
+  nodes: ReadonlyMap<string, Pick<MapPlace, "parentId">>,
+  identities: ReadonlySet<string>,
+): string[] {
+  return [...identities].filter((identity) => {
+    let parentId = nodes.get(identity)?.parentId ?? null;
+    const visited = new Set<string>([identity]);
+    while (parentId && !visited.has(parentId)) {
+      if (identities.has(parentId)) return false;
+      visited.add(parentId);
+      parentId = nodes.get(parentId)?.parentId ?? null;
+    }
+    return true;
+  });
+}
+
+function nodeDepth(
+  nodes: ReadonlyMap<string, Pick<MapPlace, "parentId">>,
+  nodeId: string,
+): number {
+  let depth = 0;
+  let parentId = nodes.get(nodeId)?.parentId ?? null;
+  const visited = new Set<string>([nodeId]);
+  while (parentId && !visited.has(parentId)) {
+    depth += 1;
+    visited.add(parentId);
+    parentId = nodes.get(parentId)?.parentId ?? null;
+  }
+  return depth;
+}
+
+function shiftBounds(frame: MapBounds, delta: MapPoint): MapBounds {
+  return {
+    left: frame.left + delta.x,
+    top: frame.top + delta.y,
+    right: frame.right + delta.x,
+    bottom: frame.bottom + delta.y,
+  };
+}
+
+function innermostContainer(
+  point: MapPoint,
+  frames: MapFrames,
+  containers: ReadonlySet<string>,
+  depths: ReadonlyMap<string, number>,
+  excluded: ReadonlySet<string>,
+): string | null {
+  let best: { id: string; depth: number; area: number } | null = null;
+  for (const id of containers) {
+    if (excluded.has(id)) continue;
+    const frame = frames.get(id);
+    if (!frame) continue;
+    if (
+      point.x < frame.left ||
+      point.x > frame.right ||
+      point.y < frame.top ||
+      point.y > frame.bottom
+    )
+      continue;
+    const depth = depths.get(id) ?? 0;
+    const area = (frame.right - frame.left) * (frame.bottom - frame.top);
+    if (!best || depth > best.depth || (depth === best.depth && area < best.area))
+      best = { id, depth, area };
+  }
+  return best?.id ?? null;
+}
+
+function readingOrder(
+  nodes: readonly ResolvedMapNode[],
+  frames: MapFrames,
+): ResolvedMapNode[] {
+  const row = (frame: MapBounds) => Math.round(frame.top / (mapNodeHeight / 2));
+  return [...nodes].sort((first, second) => {
+    const firstFrame = frames.get(first.id)!;
+    const secondFrame = frames.get(second.id)!;
+    return row(firstFrame) - row(secondFrame) || firstFrame.left - secondFrame.left;
+  });
 }
 
 function nearestInDirection(
   nodes: readonly ResolvedMapNode[],
   origin: ResolvedMapNode,
   key: string,
+  frames: MapFrames,
 ): ResolvedMapNode | null {
   const direction = {
     ArrowLeft: { x: -1, y: 0 },
@@ -50,11 +146,13 @@ function nearestInDirection(
     ArrowDown: { x: 0, y: 1 },
   }[key];
   if (!direction) return null;
+  const originFrame = frames.get(origin.id)!;
   let best: { node: ResolvedMapNode; score: number } | null = null;
   for (const node of nodes) {
     if (node.id === origin.id) continue;
-    const horizontal = node.x - origin.x;
-    const vertical = node.y - origin.y;
+    const frame = frames.get(node.id)!;
+    const horizontal = frame.left - originFrame.left;
+    const vertical = frame.top - originFrame.top;
     const forward = horizontal * direction.x + vertical * direction.y;
     const aside = Math.abs(horizontal * direction.y) + Math.abs(vertical * direction.x);
     if (forward <= 0) continue;
@@ -104,27 +202,86 @@ export default function MapCanvas({
   const [dropping, setDropping] = useState(false);
   const shortcuts = useRef(new ShortcutResolver());
   const nodes = useMemo(() => new Map(map.nodes.map((node) => [node.id, node])), [map.nodes]);
+  const containers = useMemo(() => containerIds(map.nodes), [map.nodes]);
+  const depths = useMemo(
+    () => new Map(map.nodes.map((node) => [node.id, nodeDepth(nodes, node.id)])),
+    [map.nodes, nodes],
+  );
+  const orderedContainers = useMemo(
+    () =>
+      map.nodes
+        .filter((node) => containers.has(node.id))
+        .sort((first, second) => (depths.get(first.id) ?? 0) - (depths.get(second.id) ?? 0)),
+    [map.nodes, containers, depths],
+  );
+  const plainNodes = useMemo(
+    () => map.nodes.filter((node) => !containers.has(node.id)),
+    [map.nodes, containers],
+  );
+  const contentCounts = useMemo(
+    () =>
+      new Map(
+        orderedContainers.map((node) => [node.id, withContents(map.nodes, [node.id]).size - 1]),
+      ),
+    [map.nodes, orderedContainers],
+  );
+  const settledFrames = useMemo(() => mapFrames(map.nodes), [map.nodes]);
+  const settledEdges = useMemo(
+    () => mapEdges(map.nodes, map.connections, settledFrames, true),
+    [map.nodes, map.connections, settledFrames],
+  );
   const moving = gesture?.kind === "move" ? gesture : null;
   const movingIds = useMemo(
     () => (moving ? new Set(moving.nodeIds) : noNodes),
     [moving?.nodeIds],
   );
-  const positions = useMemo(
+  const displayNodes = useMemo(
     () =>
-      new Map(
-        map.nodes.map((node) => [
-          node.id,
-          moving && movingIds.has(node.id)
-            ? { x: node.x + moving.delta.x, y: node.y + moving.delta.y }
-            : node,
-        ]),
-      ),
+      moving
+        ? map.nodes.map((node) =>
+            movingIds.has(node.id)
+              ? { ...node, x: node.x + moving.delta.x, y: node.y + moving.delta.y }
+              : node,
+          )
+        : map.nodes,
     [map.nodes, moving, movingIds],
   );
-  const edges = useMemo(
-    () => mapEdges(positions, map.connections),
-    [positions, map.connections],
+  const positions = useMemo(
+    () => new Map(displayNodes.map((node) => [node.id, node])),
+    [displayNodes],
   );
+  const displayFrames = useMemo(() => {
+    if (!moving) return settledFrames;
+    const next = new Map<string, MapBounds>();
+    for (const [id, frame] of settledFrames)
+      next.set(id, movingIds.has(id) ? shiftBounds(frame, moving.delta) : frame);
+    return next;
+  }, [moving, movingIds, settledFrames]);
+  const dropTargetId = useMemo(() => {
+    if (!moving) return null;
+    const frame = displayFrames.get(moving.anchorId);
+    if (!frame) return null;
+    const center = { x: (frame.left + frame.right) / 2, y: (frame.top + frame.bottom) / 2 };
+    const target = innermostContainer(center, settledFrames, containers, depths, movingIds);
+    if (!target) return null;
+    return moving.topIds.some((id) => (nodes.get(id)?.parentId ?? null) !== target)
+      ? target
+      : null;
+  }, [moving, displayFrames, settledFrames, containers, depths, movingIds, nodes]);
+  const edges = useMemo(() => {
+    if (!moving) return settledEdges;
+    const touching = map.connections.filter(
+      (connection) => movingIds.has(connection.from) || movingIds.has(connection.to),
+    );
+    if (!touching.length) return settledEdges;
+    const updated = new Map(
+      mapEdges(displayNodes, touching, displayFrames, false).map((edge) => [
+        edge.connection.id,
+        edge,
+      ]),
+    );
+    return settledEdges.map((edge) => updated.get(edge.connection.id) ?? edge);
+  }, [moving, movingIds, map.connections, settledEdges, displayNodes, displayFrames]);
   const counts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const connection of map.connections)
@@ -133,22 +290,25 @@ export default function MapCanvas({
     return counts;
   }, [map.connections]);
   const contexts = useMemo(() => {
+    const multiDocument = new Set(map.nodes.map((node) => node.documentId)).size > 1;
     const titles = new Map<string, number>();
     const key = (node: ResolvedMapNode) => JSON.stringify([node.documentId, nodeTitle(node)]);
     for (const node of map.nodes) titles.set(key(node), (titles.get(key(node)) ?? 0) + 1);
     return new Map(
-      map.nodes.map((node) => [
-        node.id,
-        titles.get(key(node)) === 1
-          ? node.documentTitle
-          : [
-              node.documentTitle,
-              node.parentTitle === node.documentTitle ? null : node.parentTitle,
-              node.occurrence,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-      ]),
+      map.nodes.map((node) => {
+        const repeated = (titles.get(key(node)) ?? 0) > 1;
+        if (!multiDocument && !repeated) return [node.id, ""];
+        return [
+          node.id,
+          [
+            multiDocument ? node.documentTitle : null,
+            repeated && node.parentTitle !== node.documentTitle ? node.parentTitle : null,
+            repeated ? node.occurrence : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ];
+      }),
     );
   }, [map.nodes]);
   const marqueeIds = useMemo(() => {
@@ -160,22 +320,35 @@ export default function MapCanvas({
     return new Set([
       ...gesture.base,
       ...map.nodes
-        .filter(
-          (node) =>
-            node.x < right &&
-            node.x + mapNodeWidth > left &&
-            node.y < bottom &&
-            node.y + mapNodeHeight > top,
-        )
+        .filter((node) => {
+          const frame = settledFrames.get(node.id)!;
+          if (containers.has(node.id))
+            return (
+              frame.left >= left &&
+              frame.right <= right &&
+              frame.top >= top &&
+              frame.bottom <= bottom
+            );
+          return (
+            frame.left < right &&
+            frame.right > left &&
+            frame.top < bottom &&
+            frame.bottom > top
+          );
+        })
         .map((node) => node.id),
     ]);
-  }, [gesture, map.nodes]);
+  }, [gesture, map.nodes, settledFrames, containers]);
   const selectedIds = marqueeIds ?? selection.nodeIds;
   const selectedEdge = edges.find((edge) => edge.connection.id === selection.connectionId);
+  const emphasized = useMemo(
+    () => withContents(map.nodes, selectedIds),
+    [map.nodes, selectedIds],
+  );
   const dimmed = (identity: string, from: string, to: string) =>
     selection.connectionId
       ? identity !== selection.connectionId
-      : selectedIds.size > 0 && !selectedIds.has(from) && !selectedIds.has(to);
+      : emphasized.size > 0 && !emphasized.has(from) && !emphasized.has(to);
 
   useEffect(() => {
     const element = viewport.current;
@@ -298,15 +471,20 @@ export default function MapCanvas({
     }
     if (gesture.kind === "press") {
       if (Math.hypot(event.clientX - gesture.left, event.clientY - gesture.top) < 4) return;
-      const nodeIds = selection.nodeIds.has(gesture.nodeId)
-        ? [...selection.nodeIds]
-        : [gesture.nodeId];
+      const chosen = selection.nodeIds.has(gesture.nodeId)
+        ? selection.nodeIds
+        : new Set([gesture.nodeId]);
       if (!selection.nodeIds.has(gesture.nodeId))
-        onSelect({ nodeIds: new Set(nodeIds), connectionId: null });
+        onSelect({ nodeIds: chosen, connectionId: null });
+      const topIds = topMostNodes(nodes, chosen);
+      const nodeIds = [...withContents(map.nodes, topIds)];
+      const anchorId = topIds.includes(gesture.nodeId) ? gesture.nodeId : topIds[0];
       const start = control.toWorld(gesture.left, gesture.top);
       setGesture({
         kind: "move",
+        topIds,
         nodeIds,
+        anchorId,
         start,
         delta: { x: point.x - start.x, y: point.y - start.y },
       });
@@ -344,23 +522,57 @@ export default function MapCanvas({
         onSelect({ nodeIds, connectionId: null });
       } else onRead(gesture.nodeId);
     }
-    if (gesture.kind === "move" && (gesture.delta.x || gesture.delta.y))
-      onEdit([
-        ...gesture.nodeIds.flatMap((nodeId): MapOperation[] => {
-          const node = nodes.get(nodeId);
-          return node
-            ? [
-                {
-                  kind: "move-node",
-                  nodeId,
-                  x: Math.round(node.x + gesture.delta.x),
-                  y: Math.round(node.y + gesture.delta.y),
-                },
-              ]
-            : [];
-        }),
-        { kind: "arranged", arranged: true },
-      ]);
+    if (gesture.kind === "move" && (gesture.delta.x || gesture.delta.y)) {
+      const movedSet = new Set(gesture.nodeIds);
+      const nextParents = new Map<string, string | null>();
+      for (const topId of gesture.topIds) {
+        const node = nodes.get(topId);
+        const frame = settledFrames.get(topId);
+        if (!node || !frame) continue;
+        const shifted = shiftBounds(frame, gesture.delta);
+        const center = {
+          x: (shifted.left + shifted.right) / 2,
+          y: (shifted.top + shifted.bottom) / 2,
+        };
+        const nextParent = innermostContainer(
+          center,
+          settledFrames,
+          containers,
+          depths,
+          movedSet,
+        );
+        if (nextParent !== node.parentId) {
+          nextParents.set(topId, nextParent);
+        }
+      }
+      let nextNodes = map.nodes.map((node) => {
+        const moved = movedSet.has(node.id);
+        const parentChanged = nextParents.has(node.id);
+        if (!moved && !parentChanged) return node;
+        return {
+          ...node,
+          x: moved ? Math.round(node.x + gesture.delta.x) : node.x,
+          y: moved ? Math.round(node.y + gesture.delta.y) : node.y,
+          parentId: parentChanged ? nextParents.get(node.id)! : node.parentId,
+        };
+      });
+      const remaining = containerIds(nextNodes);
+      for (const [topId, parentId] of nextParents) {
+        const previous = nodes.get(topId)!.parentId;
+        if (parentId || (previous && !remaining.has(previous)))
+          nextNodes = makeRoom(nextNodes, topId);
+      }
+      const operations: MapOperation[] = [];
+      for (const node of nextNodes) {
+        const previous = nodes.get(node.id);
+        if (!previous) continue;
+        if (node.parentId !== previous.parentId)
+          operations.push({ kind: "set-parent", nodeId: node.id, parentId: node.parentId });
+        if (node.x !== previous.x || node.y !== previous.y)
+          operations.push({ kind: "move-node", nodeId: node.id, x: node.x, y: node.y });
+      }
+      if (operations.length) onEdit([...operations, { kind: "arranged", arranged: true }]);
+    }
     if (gesture.kind === "connect" && gesture.targetId)
       onConnect(gesture.nodeId, gesture.targetId);
     if (gesture.kind === "marquee") {
@@ -397,9 +609,10 @@ export default function MapCanvas({
       const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
       if (event.shiftKey && node) {
         const distance = event.altKey ? 4 : 16;
-        const identities = selection.nodeIds.has(node.id) ? [...selection.nodeIds] : [node.id];
+        const selected = selection.nodeIds.has(node.id) ? selection.nodeIds : [node.id];
+        const identities = withContents(map.nodes, selected);
         onEdit([
-          ...identities.flatMap((identity): MapOperation[] => {
+          ...[...identities].flatMap((identity): MapOperation[] => {
             const moved = nodes.get(identity);
             return moved
               ? [
@@ -417,7 +630,7 @@ export default function MapCanvas({
         return;
       }
       if (node && !event.altKey) {
-        const next = nearestInDirection(map.nodes, node, event.key);
+        const next = nearestInDirection(map.nodes, node, event.key, settledFrames);
         if (next) onFocusNode(next.id, { read: true });
         return;
       }
@@ -430,7 +643,7 @@ export default function MapCanvas({
       "map",
       (command) => {
         if (command === "map.next" || command === "map.previous") {
-          const ordered = readingOrder(map.nodes);
+          const ordered = readingOrder(map.nodes, settledFrames);
           if (!ordered.length) return;
           const index = ordered.findIndex((candidate) => candidate.id === nodeId);
           const next =
@@ -476,10 +689,14 @@ export default function MapCanvas({
       onAddHeadings(control.toWorld(event.clientX, event.clientY), documentId);
   };
 
+  const parentLabel = (node: ResolvedMapNode) => {
+    const parent = node.parentId ? nodes.get(node.parentId) : undefined;
+    return parent ? nodeTitle(parent) : null;
+  };
   const scene = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
   const grid = 24 * camera.zoom;
   const connecting = gesture?.kind === "connect" ? gesture : null;
-  const origin = connecting && positions.get(connecting.nodeId);
+  const origin = connecting && displayFrames.get(connecting.nodeId);
   const start = connecting && origin ? sidePoint(origin, connecting.side) : null;
   const firstNodeId = map.nodes[0]?.id ?? null;
   const tabStop = focusedId && nodes.has(focusedId) ? focusedId : firstNodeId;
@@ -518,6 +735,8 @@ export default function MapCanvas({
         const nodeId = nodeAt(event.target);
         if (!nodeId) return;
         event.preventDefault();
+        const node = nodes.get(nodeId);
+        const parent = node?.parentId ? nodes.get(node.parentId) : undefined;
         const bounds = (event.target as Element).getBoundingClientRect();
         const keyboard = event.clientX === 0 && event.clientY === 0;
         void showContextMenu({
@@ -529,6 +748,15 @@ export default function MapCanvas({
             { text: "Open in document", action: () => onOpenDocument(nodeId) },
             { text: "Connect to…", action: () => onCommand("map.connect", nodeId) },
             { text: "Show connections…", action: () => onCommand("map.connections", nodeId) },
+            { text: "Put inside…", action: () => onCommand("map.put-inside", nodeId) },
+            ...(parent
+              ? [
+                  {
+                    text: `Take out of ${nodeTitle(parent)}`,
+                    action: () => onCommand("map.take-out", nodeId),
+                  },
+                ]
+              : []),
             { text: "Remove from map", action: () => onEdit([{ kind: "remove-node", nodeId }]) },
           ],
         }).catch((error) => workspace.fail(error));
@@ -541,6 +769,21 @@ export default function MapCanvas({
       }}
     >
       <div className="map-scene" data-animated={animated || undefined} style={{ transform: scene }}>
+        {orderedContainers.map((node) => (
+          <MapContainerFrame
+            key={node.id}
+            node={node}
+            frame={displayFrames.get(node.id)!}
+            selected={selectedIds.has(node.id)}
+            focusable={node.id === tabStop}
+            targeted={connecting?.targetId === node.id || dropTargetId === node.id}
+            highlighted={highlighted.nodeIds.has(node.id)}
+            moving={movingIds.has(node.id)}
+            contentCount={contentCounts.get(node.id) ?? 0}
+            connectionCount={counts.get(node.id) ?? 0}
+            parentLabel={parentLabel(node)}
+          />
+        ))}
         <svg className="map-connections" aria-hidden="true">
           {edges.map(({ connection, path, arrows }) => (
             <MapConnectionLine
@@ -574,7 +817,7 @@ export default function MapCanvas({
             />
           ) : null,
         )}
-        {map.nodes.map((node) => {
+        {plainNodes.map((node) => {
           const position = positions.get(node.id)!;
           const left = size.width / 2 + (position.x - camera.x) * camera.zoom;
           const top = size.height / 2 + (position.y - camera.y) * camera.zoom;
@@ -597,6 +840,7 @@ export default function MapCanvas({
               moving={movingIds.has(node.id)}
               connectionCount={counts.get(node.id) ?? 0}
               context={contexts.get(node.id)!}
+              parentLabel={parentLabel(node)}
             />
           );
         })}

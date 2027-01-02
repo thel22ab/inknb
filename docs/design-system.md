@@ -79,11 +79,13 @@ Wide tables expand the document column to use available space. Prose keeps its r
 
 ## Node maps
 
-Maps reuse the panel modal, search field, command rows, `IconButton`, `text-button`, menus, context menus, Library rows, the inline rename field, and the aside composer. `PanelResizer` is shared by the aside column and the map reader. `SearchPanel` is shared by map search lists. The new elements are the node card, connection, connection bar, zoom bar, agent notice, and reader.
+Maps reuse the panel modal, search field, command rows, `IconButton`, `text-button`, menus, context menus, Library rows, the inline rename field, and the aside composer. `PanelResizer` is shared by the aside column and the map reader. `SearchPanel` is shared by map search lists. The new elements are the node card, connection, container frame, connection bar, zoom bar, agent notice, and reader.
 
 Dimensions come from the `--map-*` tokens. Canvas coordinates, zoom, and connection geometry are content and are exempt from interface spacing tokens.
 
-Node cards use the note material, card radius, and card elevation. They are 220 by 92 pixels. The title uses the heading weight and two lines. The muted footer shows the document title. Repeated headings add their parent heading or their order in the document.
+Node cards use the note material, card radius, and card elevation. They are 220 by 104 pixels. The title uses the heading weight and two lines. Up to two muted lines show the start of the section. A section without text shows only its title. A card shows nothing that does not help the writer. The document title appears only when the map uses several documents. Repeated headings add their parent heading or their order in the document. This line takes the place of one line of section text.
+
+A container is a card that holds other cards. It is drawn as a frame behind lines and cards, with a quiet ink wash, a line edge, the card radius, and its title in a 44 pixel header. It uses the same states as a card. A frame keeps its size while a card is dragged, and takes the accent edge when the card would land in it. Put inside… and Take out of do the same from the context menu.
 
 | Node state | Treatment |
 | --- | --- |
@@ -96,7 +98,7 @@ Node cards use the note material, card radius, and card elevation. They are 220 
 | Detached | Dashed warning edge, warning wash, and Missing heading |
 | Unavailable | Dashed muted edge, paper surface, and In Trash or Not in Space |
 
-Connections use a muted line. Hover and selection use the accent color. Selecting a node or connection dims unrelated connections. Labels sit on a pill over the line. The connection bar groups the label, arrow choice, direction, and removal above the selected line.
+Connections use a muted right-angled line with rounded corners. Hover and selection use the accent color. Selecting a node or connection dims unrelated connections. Labels sit on a pill over the line. The connection bar groups the label, arrow choice, direction, and removal above the selected line.
 
 Below 45 percent zoom cards show a larger title only and connection labels hide. Below 20 percent cards are plain blocks. Detached and selected cards keep their color. A detached card with a likely match asks about it in its footer. The toolbar shows how many headings need checking.
 

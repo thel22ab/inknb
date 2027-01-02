@@ -306,6 +306,8 @@ export default function MapReader({
 }) {
   const preferences = workspace.getSnapshot().preferences;
   const nodes = new Map(map.nodes.map((candidate) => [candidate.id, candidate]));
+  const container = node.parentId ? nodes.get(node.parentId) : undefined;
+  const contents = map.nodes.filter((candidate) => candidate.parentId === node.id);
   const neighbours = map.connections.flatMap((connection) => {
     const identity =
       connection.from === node.id
@@ -316,23 +318,58 @@ export default function MapReader({
     const neighbour = identity ? nodes.get(identity) : undefined;
     return neighbour ? [{ connection, neighbour }] : [];
   });
-  const connected = neighbours.length > 0 && (
-    <section className="map-reader-connected" aria-label="Connected on this map">
-      <h3>Connected on this map</h3>
-      <div>
-        {neighbours.map(({ connection, neighbour }) => (
-          <Button
-            key={connection.id}
-            className="map-chip"
-            data-inknb-control={`map.connected:${connection.id}`}
-            onPress={() => onSelectNode(neighbour.id)}
-          >
-            <span>{nodeTitle(neighbour)}</span>
-            {connection.label && <small>{connection.label}</small>}
-          </Button>
-        ))}
-      </div>
-    </section>
+  const relations = (
+    <>
+      {container && (
+        <section className="map-reader-connected" aria-label="Inside">
+          <h3>Inside</h3>
+          <div>
+            <Button
+              className="map-chip"
+              data-inknb-control={`map.connected:${container.id}`}
+              onPress={() => onSelectNode(container.id)}
+            >
+              <span>{nodeTitle(container)}</span>
+            </Button>
+          </div>
+        </section>
+      )}
+      {contents.length > 0 && (
+        <section className="map-reader-connected" aria-label="Inside this card">
+          <h3>Inside this card</h3>
+          <div>
+            {contents.map((child) => (
+              <Button
+                key={child.id}
+                className="map-chip"
+                data-inknb-control={`map.connected:${child.id}`}
+                onPress={() => onSelectNode(child.id)}
+              >
+                <span>{nodeTitle(child)}</span>
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+      {neighbours.length > 0 && (
+        <section className="map-reader-connected" aria-label="Connected on this map">
+          <h3>Connected on this map</h3>
+          <div>
+            {neighbours.map(({ connection, neighbour }) => (
+              <Button
+                key={connection.id}
+                className="map-chip"
+                data-inknb-control={`map.connected:${connection.id}`}
+                onPress={() => onSelectNode(neighbour.id)}
+              >
+                <span>{nodeTitle(neighbour)}</span>
+                {connection.label && <small>{connection.label}</small>}
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
   );
   return (
     <>
@@ -359,7 +396,7 @@ export default function MapReader({
         />
       </header>
       {node.status === "attached" ? (
-        <AttachedReader node={node}>{connected}</AttachedReader>
+        <AttachedReader node={node}>{relations}</AttachedReader>
       ) : (
         <div className="map-reader-scroll">
           {node.status === "detached" ? (
@@ -367,7 +404,7 @@ export default function MapReader({
           ) : (
             <UnavailableReader node={node} onEdit={onEdit} />
           )}
-          {connected}
+          {relations}
         </div>
       )}
     </>

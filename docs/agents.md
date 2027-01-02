@@ -123,7 +123,11 @@ A node map arranges document headings in a Space and connects them. Use `maps_li
 
 `map_create` builds a map from headings and connections. The app arranges it. `map_update` applies one atomic batch. Supply the revision from `map_read`. Set `nodeId` on `add_node` to connect it in the same batch. Each heading appears once per map. Use `attach_node` to reconnect a detached node to another heading.
 
-`map_create`, `map_update`, `map_delete`, and `map_restore` require `agent_connect` and edit access. Agents can create, edit, and delete maps unless `agent_edits` is off. The writer can also turn off access for one map. Every batch saves a restore point and is one Undo step for the writer. New nodes never move existing ones. `tidy` is rejected after the writer arranges the map by hand.
+`map_create`, `map_update`, `map_delete`, and `map_restore` require `agent_connect` and edit access. Agents can create, edit, and delete maps unless `agent_edits` is off. The writer can also turn off access for one map. Every batch saves a restore point and is one Undo step for the writer. New nodes never move existing ones, except to make room for a container. `tidy` is rejected after the writer arranges the map by hand.
+
+Any card can hold other cards. Set `inside` on a node in `map_create` or `add_node`, or use the `put_inside` operation. Leave out connections such as "contains" that the container already shows. `put_inside` for existing cards is rejected after the writer arranges the map by hand.
+
+Every create and update returns `layout`. Its status is `clear` or `needs_attention`. Its problems name lines behind cards, covered labels, overlaps, and crossings. Follow `nextStep` before telling the writer the map is ready. Keep true relationships. Do not remove a connection only to clear the layout.
 
 Asides belong to documents. Use `annotation_create` to discuss a section shown on a map.
 

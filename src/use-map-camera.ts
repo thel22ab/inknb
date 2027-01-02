@@ -1,21 +1,22 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { nodeBounds, mapNodeHeight, mapNodeWidth } from "./map-layout";
-import type { MapPoint } from "./map-layout";
+import { cardBounds, mapFrames, unionBounds } from "./map-layout";
+import type { MapBounds, MapFrames, MapPlace, MapPoint } from "./map-layout";
 import { minimumStoredZoom } from "./maps";
-import type { MapCamera } from "./maps";
+import type { MapCamera, MapConnection } from "./maps";
 
 const usualMinimumZoom = 0.25;
 export const maximumZoom = 2;
 const fitMargin = 72;
+const openFitThreshold = 0.6;
+const openZoom = 0.7;
 
 interface Size {
   width: number;
   height: number;
 }
 
-function fittingZoom(nodes: readonly MapPoint[], size: Size): number {
-  const bounds = nodeBounds(nodes);
+function boundsZoom(bounds: MapBounds | null, size: Size): number {
   if (!bounds || !size.width || !size.height) return 1;
   return Math.max(
     minimumStoredZoom,
@@ -27,7 +28,11 @@ function fittingZoom(nodes: readonly MapPoint[], size: Size): number {
   );
 }
 
-function lowestZoom(nodes: readonly MapPoint[], size: Size): number {
+function fittingZoom(nodes: readonly MapPlace[], size: Size): number {
+  return boundsZoom(unionBounds([...mapFrames(nodes).values()]), size);
+}
+
+function lowestZoom(nodes: readonly MapPlace[], size: Size): number {
   return Math.min(usualMinimumZoom, fittingZoom(nodes, size));
 }
 
@@ -35,10 +40,79 @@ function clampZoom(zoom: number, minimum: number): number {
   return Math.min(maximumZoom, Math.max(minimum, zoom));
 }
 
+function clampAxis(
+  min: number,
+  max: number,
+  center: number,
+  halfView: number,
+  margin: number,
+): number {
+  const paddedMin = min - margin;
+  const paddedMax = max + margin;
+  if (paddedMax - paddedMin <= halfView * 2) return (min + max) / 2;
+  return Math.min(paddedMax - halfView, Math.max(paddedMin + halfView, center));
+}
+
+function mainCardFrame(
+  nodes: readonly MapPlace[],
+  connections: readonly MapConnection[],
+  frames: MapFrames,
+): MapBounds | null {
+  if (!nodes.length) return null;
+  const ids = new Set(nodes.map((node) => node.id));
+  const outgoing = new Map<string, Set<string>>();
+  const degree = new Map<string, number>();
+  const link = (from: string, to: string) => {
+    const targets = outgoing.get(from) ?? new Set<string>();
+    targets.add(to);
+    outgoing.set(from, targets);
+  };
+  for (const connection of connections) {
+    if (!ids.has(connection.from) || !ids.has(connection.to)) continue;
+    link(connection.from, connection.to);
+    degree.set(connection.from, (degree.get(connection.from) ?? 0) + 1);
+    degree.set(connection.to, (degree.get(connection.to) ?? 0) + 1);
+  }
+  for (const node of nodes) {
+    if (node.parentId && ids.has(node.parentId)) link(node.parentId, node.id);
+  }
+  let best: {
+    frame: MapBounds;
+    reached: number;
+    connections: number;
+  } | null = null;
+  for (const node of nodes) {
+    const visited = new Set<string>([node.id]);
+    const queue = [node.id];
+    while (queue.length) {
+      const current = queue.shift()!;
+      for (const next of outgoing.get(current) ?? []) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+    const reached = visited.size - 1;
+    const connectionCount = degree.get(node.id) ?? 0;
+    const frame = frames.get(node.id) ?? cardBounds(node);
+    const better =
+      !best ||
+      reached > best.reached ||
+      (reached === best.reached &&
+        (connectionCount > best.connections ||
+          (connectionCount === best.connections &&
+            (frame.top < best.frame.top ||
+              (frame.top === best.frame.top && frame.left < best.frame.left)))));
+    if (better) best = { frame, reached, connections: connectionCount };
+  }
+  return best?.frame ?? null;
+}
+
 export function useMapCamera(
   viewport: RefObject<HTMLDivElement | null>,
   initial: MapCamera | null,
-  nodes: readonly MapPoint[],
+  nodes: readonly MapPlace[],
+  connections: readonly MapConnection[],
   remember: (camera: MapCamera) => void,
 ) {
   const [camera, setCamera] = useState<MapCamera | null>(initial);
@@ -47,7 +121,9 @@ export function useMapCamera(
   const current = useRef(camera);
   const dimensions = useRef(size);
   const points = useRef(nodes);
+  const links = useRef(connections);
   points.current = nodes;
+  links.current = connections;
   const apply = useCallback(
     (next: MapCamera, animate = false) => {
       current.current = next;
@@ -59,7 +135,8 @@ export function useMapCamera(
   );
   const fit = useCallback(
     (animate = true) => {
-      const bounds = nodeBounds(points.current);
+      const frames = mapFrames(points.current);
+      const bounds = unionBounds([...frames.values()]);
       if (!bounds) {
         apply({ x: 0, y: 0, zoom: 1 }, animate);
         return;
@@ -68,12 +145,52 @@ export function useMapCamera(
         {
           x: (bounds.left + bounds.right) / 2,
           y: (bounds.top + bounds.bottom) / 2,
-          zoom: fittingZoom(points.current, dimensions.current),
+          zoom: boundsZoom(bounds, dimensions.current),
         },
         animate,
       );
     },
     [apply],
+  );
+  const open = useCallback(
+    (animate = true) => {
+      const frames = mapFrames(points.current);
+      const bounds = unionBounds([...frames.values()]);
+      if (!bounds) {
+        apply({ x: 0, y: 0, zoom: 1 }, animate);
+        return;
+      }
+      if (boundsZoom(bounds, dimensions.current) >= openFitThreshold) {
+        fit(animate);
+        return;
+      }
+      const zoom = openZoom;
+      const focus = mainCardFrame(points.current, links.current, frames) ?? bounds;
+      const halfWidth = dimensions.current.width / 2 / zoom;
+      const halfHeight = dimensions.current.height / 2 / zoom;
+      const margin = fitMargin / zoom;
+      apply(
+        {
+          x: clampAxis(
+            bounds.left,
+            bounds.right,
+            (focus.left + focus.right) / 2,
+            halfWidth,
+            margin,
+          ),
+          y: clampAxis(
+            bounds.top,
+            bounds.bottom,
+            (focus.top + focus.bottom) / 2,
+            halfHeight,
+            margin,
+          ),
+          zoom,
+        },
+        animate,
+      );
+    },
+    [apply, fit],
   );
   useLayoutEffect(() => {
     const element = viewport.current;
@@ -84,11 +201,11 @@ export function useMapCamera(
         height: entry.contentRect.height,
       };
       setSize(dimensions.current);
-      if (!current.current && dimensions.current.width) fit(false);
+      if (!current.current && dimensions.current.width) open(false);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [fit, viewport]);
+  }, [open, viewport]);
   const toWorld = useCallback(
     (clientX: number, clientY: number): MapPoint => {
       const bounds = viewport.current!.getBoundingClientRect();
@@ -129,25 +246,28 @@ export function useMapCamera(
     [apply, toWorld],
   );
   const center = useCallback(
-    (node: MapPoint) =>
+    (node: MapPlace) => {
+      const frame = mapFrames(points.current).get(node.id) ?? cardBounds(node);
       apply(
         {
-          x: node.x + mapNodeWidth / 2,
-          y: node.y + mapNodeHeight / 2,
+          x: (frame.left + frame.right) / 2,
+          y: (frame.top + frame.bottom) / 2,
           zoom: current.current?.zoom ?? 1,
         },
         true,
-      ),
+      );
+    },
     [apply],
   );
   const reveal = useCallback(
-    (node: MapPoint) => {
+    (node: MapPlace) => {
+      const frame = mapFrames(points.current).get(node.id) ?? cardBounds(node);
       const { x, y, zoom } = current.current ?? { x: 0, y: 0, zoom: 1 };
       const horizontal = dimensions.current.width / 2 / zoom - 24 / zoom;
       const vertical = dimensions.current.height / 2 / zoom - 64 / zoom;
       const next = {
-        x: Math.min(node.x + horizontal, Math.max(node.x + mapNodeWidth - horizontal, x)),
-        y: Math.min(node.y + vertical, Math.max(node.y + mapNodeHeight - vertical, y)),
+        x: Math.min(frame.left + horizontal, Math.max(frame.right - horizontal, x)),
+        y: Math.min(frame.top + vertical, Math.max(frame.bottom - vertical, y)),
         zoom,
       };
       if (next.x !== x || next.y !== y) apply(next, true);
@@ -161,6 +281,7 @@ export function useMapCamera(
     animated,
     current,
     fit,
+    open,
     pan,
     zoomTo,
     toWorld,

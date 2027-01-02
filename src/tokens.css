@@ -64,7 +64,9 @@
   --menu-min-width: 208px;
   --menu-max-width: 320px;
   --map-node-width: 220px;
-  --map-node-height: 92px;
+  --map-node-height: 104px;
+  --map-container-inset: 20px;
+  --map-container-header: 44px;
   --map-handle-size: 10px;
   --map-label-width: 160px;
   --map-far-text-size: 26px;

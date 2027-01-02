@@ -3,7 +3,7 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-a
 import { Check, Ellipsis, ListPlus, Maximize, Minus, Plus, Redo2, Undo2, Workflow } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import IconButton from "./IconButton";
-import MapCanvas from "./MapCanvas";
+import MapCanvas, { topMostNodes } from "./MapCanvas";
 import type { MapSelection } from "./MapCanvas";
 import MapHeadingPicker from "./MapHeadingPicker";
 import type { PickedHeading } from "./MapHeadingPicker";
@@ -12,10 +12,11 @@ import { PanelBody, PanelModal } from "./PanelPopover";
 import PanelResizer from "./PanelResizer";
 import RenameField from "./RenameField";
 import SearchPanel from "./SearchPanel";
-import { gridPlacement, tidyPositions } from "./map-layout";
+import { arrangeMap } from "./map-arrange";
+import { gridPlacement, makeRoom, mapFrames, nearbyPlacement, placeInside } from "./map-layout";
 import type { MapPoint } from "./map-layout";
-import { connectionSentence, headingKey, nodeTitle } from "./maps";
-import type { MapCamera, MapDocumentHeadings, MapOperation, MapSnapshot } from "./maps";
+import { connectionSentence, headingKey, nodeTitle, withContents } from "./maps";
+import type { MapCamera, MapDocumentHeadings, MapOperation, MapSnapshot, ResolvedMapNode } from "./maps";
 import { shortcutTooltip } from "./shortcuts";
 import { useMapCamera } from "./use-map-camera";
 import { workspace } from "./window-workspace";
@@ -30,8 +31,26 @@ type MapPanel =
   | { kind: "headings"; point: MapPoint | null; documentId?: string }
   | { kind: "connect"; nodeId: string }
   | { kind: "connections"; nodeId: string }
+  | { kind: "put-inside"; nodeId: string }
   | { kind: "attach"; nodeId: string; documents: MapDocumentHeadings[] }
   | { kind: "confirm-restore"; pointId: string };
+
+function changeOperations(
+  before: readonly ResolvedMapNode[],
+  after: readonly ResolvedMapNode[],
+): MapOperation[] {
+  const previous = new Map(before.map((node) => [node.id, node]));
+  const operations: MapOperation[] = [];
+  for (const node of after) {
+    const old = previous.get(node.id);
+    if (!old) continue;
+    if (node.parentId !== old.parentId)
+      operations.push({ kind: "set-parent", nodeId: node.id, parentId: node.parentId });
+    if (node.x !== old.x || node.y !== old.y)
+      operations.push({ kind: "move-node", nodeId: node.id, x: node.x, y: node.y });
+  }
+  return operations;
+}
 
 function report(operation: Promise<unknown>) {
   void operation.catch((error) => workspace.fail(error));
@@ -43,6 +62,10 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
   const nodes = useMemo(() => new Map(map.nodes.map((node) => [node.id, node])), [map.nodes]);
   const container = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const mounted = useRef(true);
+  const revision = useRef(map.revision);
+  revision.current = map.revision;
+  const tidyingRef = useRef(false);
   const restored = initial.selectedNodeId && nodes.has(initial.selectedNodeId) ? initial.selectedNodeId : null;
   const [selection, setSelection] = useState<MapSelection>({
     nodeIds: restored ? new Set([restored]) : emptyNodes,
@@ -54,11 +77,12 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
   const [width, setWidth] = useState(window.innerWidth);
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [tidying, setTidying] = useState(false);
   const remember = useCallback(
     (camera: MapCamera) => workspace.rememberMapView(map.id, { camera }),
     [map.id],
   );
-  const control = useMapCamera(viewport, initial.camera, map.nodes, remember);
+  const control = useMapCamera(viewport, initial.camera, map.nodes, map.connections, remember);
   const readerNode = readerId ? nodes.get(readerId) : undefined;
   const narrow = width <= narrowWidth;
   const maximum = Math.max(minimumReader, Math.min(maximumReader, width - 360));
@@ -73,6 +97,13 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     [point?.id],
   );
   const edit = useCallback((operations: MapOperation[]) => report(workspace.editMap(operations)), []);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
@@ -156,7 +187,10 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     const id = existing?.id ?? crypto.randomUUID();
     if (!existing)
       edit([
-        { kind: "add-connection", connection: { id, from, to, label: "", arrow: "none" } },
+        {
+          kind: "add-connection",
+          connection: { id, from, to, label: "", arrow: "none", route: null },
+        },
       ]);
     setSelection({ nodeIds: emptyNodes, connectionId: id });
     setAnnouncement(
@@ -173,7 +207,7 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     edit(
       headings.map((heading, index) => ({
         kind: "add-node",
-        node: { id: identities[index], ...heading, ...points[index] },
+        node: { id: identities[index], ...heading, parentId: null, ...points[index] },
       })),
     );
     setSelection({ nodeIds: new Set(identities), connectionId: null });
@@ -182,6 +216,8 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     if (!map.nodes.length) requestAnimationFrame(() => control.fit());
     else
       control.reveal({
+        id: identities[0],
+        parentId: null,
         x: points[0].x,
         y: points[0].y,
       });
@@ -198,16 +234,81 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     viewport.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
   };
   const tidy = () => {
-    const points = tidyPositions(
-      map.nodes,
-      map.connections,
-      selection.nodeIds.size > 1 ? selection.nodeIds : null,
+    if (tidyingRef.current || map.nodes.length < 2) return;
+    const whole = selection.nodeIds.size <= 1;
+    const startRevision = map.revision;
+    tidyingRef.current = true;
+    setTidying(true);
+    void arrangeMap(map.nodes, map.connections, {
+      selectedIds: whole ? null : selection.nodeIds,
+      shape: control.size,
+    })
+      .then((operations) => {
+        if (!mounted.current || revision.current !== startRevision) return;
+        const batch: MapOperation[] = [
+          ...operations,
+          ...(whole ? [{ kind: "arranged", arranged: false } as const] : []),
+        ];
+        if (batch.length) edit(batch);
+        if (whole)
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (mounted.current) control.open();
+            }),
+          );
+      })
+      .catch((error) => {
+        if (mounted.current) workspace.fail(error);
+      })
+      .finally(() => {
+        tidyingRef.current = false;
+        if (mounted.current) setTidying(false);
+      });
+  };
+  const takeOut = (nodeId: string) => {
+    const clicked = nodes.get(nodeId);
+    if (!clicked?.parentId) return;
+    const chosen = selection.nodeIds.has(nodeId) ? selection.nodeIds : new Set([nodeId]);
+    const roots = topMostNodes(nodes, chosen).filter((identity) =>
+      Boolean(nodes.get(identity)?.parentId),
     );
-    edit([
-      ...[...points].map(([nodeId, position]): MapOperation => ({ kind: "move-node", nodeId, ...position })),
-      ...(selection.nodeIds.size > 1 ? [] : [{ kind: "arranged", arranged: false } as const]),
-    ]);
-    if (selection.nodeIds.size <= 1) requestAnimationFrame(() => requestAnimationFrame(() => control.fit()));
+    if (!roots.length) return;
+    let next = [...map.nodes];
+    for (const rootId of roots) {
+      const node = next.find((candidate) => candidate.id === rootId);
+      const parent = node?.parentId
+        ? next.find((candidate) => candidate.id === node.parentId)
+        : undefined;
+      if (!node || !parent) continue;
+      const frames = mapFrames(next);
+      const destination = nearbyPlacement(next, [parent], parent.parentId);
+      const box = frames.get(rootId)!;
+      const dx = Math.round(destination.x - box.left);
+      const dy = Math.round(destination.y - box.top);
+      const moving = withContents(next, [rootId]);
+      next = next.map((candidate) => {
+        if (candidate.id === rootId)
+          return {
+            ...candidate,
+            parentId: parent.parentId,
+            x: candidate.x + dx,
+            y: candidate.y + dy,
+          };
+        if (moving.has(candidate.id))
+          return { ...candidate, x: candidate.x + dx, y: candidate.y + dy };
+        return candidate;
+      });
+      if (parent.parentId) next = makeRoom(next, parent.parentId);
+    }
+    const operations = changeOperations(map.nodes, next);
+    if (operations.length) edit([...operations, { kind: "arranged", arranged: true }]);
+  };
+  const putInside = (nodeId: string, containerId: string) => {
+    const chosen = selection.nodeIds.has(nodeId) ? selection.nodeIds : new Set([nodeId]);
+    const roots = topMostNodes(nodes, chosen);
+    const next = placeInside(map.nodes, containerId, roots);
+    const operations = changeOperations(map.nodes, next);
+    if (operations.length) edit([...operations, { kind: "arranged", arranged: true }]);
   };
   const openReader = (nodeId: string) => {
     read(nodeId);
@@ -225,6 +326,8 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
     if (identity === "map.add-headings") setPanel({ kind: "headings", point: null });
     if (identity === "map.connect" && target) setPanel({ kind: "connect", nodeId: target });
     if (identity === "map.connections" && target) setPanel({ kind: "connections", nodeId: target });
+    if (identity === "map.put-inside" && target) setPanel({ kind: "put-inside", nodeId: target });
+    if (identity === "map.take-out" && target) takeOut(target);
     if (identity === "map.open-reader" && target) openReader(target);
     if (identity === "map.remove") remove(nodeId);
   };
@@ -387,7 +490,7 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
               </Button>
             )}
             <IconButton icon={ListPlus} label={shortcutTooltip("Add headings", "map.add-headings", library.preferences)} agentControl="map.add-headings" tooltipPlacement="bottom" onPress={() => setPanel({ kind: "headings", point: null })} />
-            <IconButton icon={Workflow} label={selection.nodeIds.size > 1 ? "Tidy selection" : "Tidy up"} tooltipPlacement="bottom" disabled={map.nodes.length < 2} onPress={tidy} />
+            <IconButton icon={Workflow} label={selection.nodeIds.size > 1 ? "Tidy selection" : "Tidy up"} tooltipPlacement="bottom" disabled={map.nodes.length < 2 || tidying} onPress={tidy} />
             <IconButton icon={Undo2} label={shortcutTooltip("Undo", "undo", library.preferences)} tooltipPlacement="bottom" disabled={!map.canUndo} onPress={() => report(workspace.mapAction(map.id, { kind: "undo" }))} />
             <IconButton icon={Redo2} label={shortcutTooltip("Redo", "redo", library.preferences)} tooltipPlacement="bottom" disabled={!map.canRedo} onPress={() => report(workspace.mapAction(map.id, { kind: "redo" }))} />
             <MenuTrigger>
@@ -507,6 +610,37 @@ function MapWorkspace({ map }: { map: MapSnapshot }) {
             requestAnimationFrame(() => container.current?.querySelector<HTMLElement>(".map-connection-bar input")?.focus());
           },
         }))}
+        onClose={closePanel}
+      />
+      <SearchPanel
+        open={panel?.kind === "put-inside" && Boolean(panelNode)}
+        title={`Put ${
+          panelNode
+            ? selection.nodeIds.has(panelNode.id) && selection.nodeIds.size > 1
+              ? `${topMostNodes(nodes, selection.nodeIds).length} cards`
+              : nodeTitle(panelNode)
+            : "card"
+        } inside…`}
+        placeholder="Search cards…"
+        empty="There are no other cards to put this inside."
+        options={
+          panel?.kind === "put-inside" && panelNode
+            ? (() => {
+                const chosen = selection.nodeIds.has(panelNode.id)
+                  ? selection.nodeIds
+                  : new Set([panelNode.id]);
+                const excluded = withContents(map.nodes, topMostNodes(nodes, chosen));
+                return map.nodes
+                  .filter((candidate) => !excluded.has(candidate.id))
+                  .map((candidate) => ({
+                    id: candidate.id,
+                    label: nodeTitle(candidate),
+                    detail: candidate.documentTitle,
+                    select: () => putInside(panelNode.id, candidate.id),
+                  }));
+              })()
+            : []
+        }
         onClose={closePanel}
       />
       <SearchPanel

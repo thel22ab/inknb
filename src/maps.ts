@@ -12,8 +12,16 @@ export const mapNodeSchema = z.object({
   title: z.string(),
   level: z.number().int().min(1).max(6),
   documentTitle: z.string(),
+  parentId: z.string().uuid().nullable().default(null),
   x: coordinateSchema,
   y: coordinateSchema,
+});
+
+const mapPointSchema = z.object({ x: coordinateSchema, y: coordinateSchema });
+
+export const mapRouteSchema = z.object({
+  points: z.array(mapPointSchema).min(2).max(64),
+  label: mapPointSchema.nullable(),
 });
 
 export const mapConnectionSchema = z.object({
@@ -22,6 +30,7 @@ export const mapConnectionSchema = z.object({
   to: z.string().uuid(),
   label: z.string().max(200).default(""),
   arrow: mapArrowSchema.default("none"),
+  route: mapRouteSchema.nullable().default(null),
 });
 
 export const mapContentSchema = z.object({
@@ -84,6 +93,16 @@ export const mapOperationSchema = z.discriminatedUnion("kind", [
     y: coordinateSchema,
   }),
   z.object({
+    kind: z.literal("set-parent"),
+    nodeId: z.string().uuid(),
+    parentId: z.string().uuid().nullable(),
+  }),
+  z.object({
+    kind: z.literal("set-route"),
+    connectionId: z.string().uuid(),
+    route: mapRouteSchema.nullable(),
+  }),
+  z.object({
     kind: z.literal("attach-node"),
     nodeId: z.string().uuid(),
     documentId: z.string().uuid(),
@@ -144,6 +163,7 @@ export const mapViewStateSchema = z.object({
 
 export type MapArrow = z.infer<typeof mapArrowSchema>;
 export type MapNode = z.infer<typeof mapNodeSchema>;
+export type MapRoute = z.infer<typeof mapRouteSchema>;
 export type MapConnection = z.infer<typeof mapConnectionSchema>;
 export type MapChange = z.infer<typeof mapChangeSchema>;
 export type MapContent = z.infer<typeof mapContentSchema>;
@@ -168,6 +188,7 @@ export interface HeadingMatch {
 export interface ResolvedMapNode extends MapNode {
   status: MapNodeStatus;
   matches: HeadingMatch[];
+  summary: string;
   parentTitle: string | null;
   occurrence: string | null;
   deletionId: string | null;
@@ -199,6 +220,7 @@ export interface MapHeading {
   identity: string;
   title: string;
   level: number;
+  summary: string;
   parentTitle: string | null;
   occurrence: string | null;
 }
@@ -222,7 +244,14 @@ export function contentKey(content: MapContent): string {
   const text = JSON.stringify([
     content.title,
     content.nodes
-      .map((node) => [node.id, node.documentId, node.headingId, node.x, node.y])
+      .map((node) => [
+        node.id,
+        node.documentId,
+        node.headingId,
+        node.x,
+        node.y,
+        ...(node.parentId ? [node.parentId] : []),
+      ])
       .sort((first, second) => String(first[0]).localeCompare(String(second[0]))),
     content.connections
       .map((connection) => [
@@ -231,6 +260,7 @@ export function contentKey(content: MapContent): string {
         connection.to,
         connection.label,
         connection.arrow,
+        ...(connection.route ? [JSON.stringify(connection.route)] : []),
       ])
       .sort((first, second) => first[0].localeCompare(second[0])),
   ]);
@@ -239,6 +269,35 @@ export function contentKey(content: MapContent): string {
 
 export function headingKey(node: Pick<MapNode, "documentId" | "headingId">): string {
   return `${node.documentId}:${node.headingId}`;
+}
+
+export function holds(
+  nodes: ReadonlyMap<string, Pick<MapNode, "parentId">>,
+  containerId: string,
+  nodeId: string,
+): boolean {
+  const visited = new Set<string>();
+  let parentId = nodes.get(nodeId)?.parentId ?? null;
+  while (parentId && !visited.has(parentId)) {
+    if (parentId === containerId) return true;
+    visited.add(parentId);
+    parentId = nodes.get(parentId)?.parentId ?? null;
+  }
+  return false;
+}
+
+export function withContents(
+  nodes: readonly Pick<MapNode, "id" | "parentId">[],
+  identities: Iterable<string>,
+): Set<string> {
+  const contents = new Map<string, string[]>();
+  for (const node of nodes)
+    if (node.parentId)
+      contents.set(node.parentId, [...(contents.get(node.parentId) ?? []), node.id]);
+  const included = new Set(identities);
+  for (const identity of included)
+    for (const child of contents.get(identity) ?? []) included.add(child);
+  return included;
 }
 
 export function applyMapOperations<Node extends MapNode>(
@@ -258,7 +317,14 @@ export function applyMapOperations<Node extends MapNode>(
     if (operation.kind === "add-node") {
       const key = headingKey(operation.node);
       if (nodes.has(operation.node.id) || headings.has(key)) continue;
-      nodes.set(operation.node.id, createNode(operation.node));
+      const { parentId } = operation.node;
+      nodes.set(
+        operation.node.id,
+        createNode({
+          ...operation.node,
+          parentId: parentId && nodes.has(parentId) ? parentId : null,
+        }),
+      );
       headings.set(key, operation.node.id);
     }
     if (operation.kind === "remove-node") {
@@ -266,6 +332,9 @@ export function applyMapOperations<Node extends MapNode>(
       if (!node) continue;
       nodes.delete(node.id);
       headings.delete(headingKey(node));
+      for (const child of nodes.values())
+        if (child.parentId === node.id)
+          nodes.set(child.id, { ...child, parentId: node.parentId });
       for (const connection of connections.values())
         if (connection.from === node.id || connection.to === node.id)
           connections.delete(connection.id);
@@ -273,6 +342,18 @@ export function applyMapOperations<Node extends MapNode>(
     if (operation.kind === "move-node") {
       const node = nodes.get(operation.nodeId);
       if (node) nodes.set(node.id, { ...node, x: operation.x, y: operation.y });
+    }
+    if (operation.kind === "set-parent") {
+      const node = nodes.get(operation.nodeId);
+      const { parentId } = operation;
+      if (!node || parentId === node.id) continue;
+      if (parentId && (!nodes.has(parentId) || holds(nodes, node.id, parentId))) continue;
+      nodes.set(node.id, { ...node, parentId });
+    }
+    if (operation.kind === "set-route") {
+      const connection = connections.get(operation.connectionId);
+      if (connection)
+        connections.set(connection.id, { ...connection, route: operation.route });
     }
     if (operation.kind === "attach-node") {
       const node = nodes.get(operation.nodeId);
@@ -305,6 +386,7 @@ export function applyMapOperations<Node extends MapNode>(
         to: operation.to ?? connection.to,
         label: operation.label ?? connection.label,
         arrow: operation.arrow ?? connection.arrow,
+        route: operation.from || operation.to ? null : connection.route,
       };
       if (next.from !== next.to && nodes.has(next.from) && nodes.has(next.to))
         connections.set(next.id, next);

@@ -49,6 +49,17 @@ class AppHost {
       this.spaces.getSnapshot().spaces.find((space) => space.id === spaceId)
         ?.documentIds ?? [],
     spaces: () => this.spaces.getSnapshot().spaces.map((space) => space.id),
+    shape: (spaceId) => {
+      const { windows, lastWindowId } = this.spaces.getSnapshot();
+      const open = windows.filter((window) => window.open && window.spaceId === spaceId);
+      const window = open.find((candidate) => candidate.id === lastWindowId) ?? open[0];
+      return (
+        window && {
+          width: window.bounds.width - (window.sidebarOpen ? window.sidebarWidth : 0),
+          height: window.bounds.height,
+        }
+      );
+    },
     agentEdits: () =>
       this.documents.sessions.values().next().value?.getSnapshot().preferences
         .agent_edits ?? false,

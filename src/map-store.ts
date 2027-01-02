@@ -1,17 +1,30 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { gridPlacement, nearbyPlacement, openPlacement, tidyPositions } from "./map-layout";
+import { arrangeMap } from "./map-arrange";
+import type { MapShape } from "./map-arrange";
+import { layoutReport } from "./map-inspect";
+import {
+  gridPlacement,
+  makeRoom,
+  mapFrames,
+  nearbyPlacement,
+  openPlacement,
+  placeInside,
+} from "./map-layout";
 import {
   applyMapOperations,
   connectionSentence,
   contentKey,
   headingKey,
+  holds,
   mapContent,
   mapSchema,
   nodeTitle,
+  withContents,
 } from "./maps";
 import type {
   MapAction,
+  MapConnection,
   MapContent,
   MapDocumentHeadings,
   MapHeading,
@@ -30,6 +43,8 @@ import type { MapRecord, MapStep } from "./map-history";
 import { toolSchemas } from "./tool-contract";
 
 const restorePointLimit = 20;
+const summaryLength = 200;
+const layoutAttemptLimit = 3;
 
 interface StoredMap {
   map: WritingMap;
@@ -49,6 +64,7 @@ export interface MapLibrary {
   spaces: () => string[];
   agentEdits: () => boolean;
   agentName: (agentId: string | undefined) => string | null;
+  shape?: (spaceId: string) => MapShape | undefined;
   fail: (error: unknown) => void;
 }
 
@@ -66,7 +82,10 @@ const headingCache = new WeakMap<object, MapHeading[]>();
 function contentText(value: unknown): string {
   const node = contentNodeSchema.safeParse(value);
   if (!node.success) return "";
-  return node.data.text ?? (node.data.content ?? []).map(contentText).join("");
+  if (node.data.text !== undefined) return node.data.text;
+  if (node.data.type === "hard_break") return " ";
+  if (node.data.type === "math") return String(node.data.attrs?.value ?? "");
+  return (node.data.content ?? []).map(contentText).join("");
 }
 
 export function documentHeadings(
@@ -91,6 +110,7 @@ export function documentHeadings(
         identity: node.attrs.identity,
         title: contentText(value),
         level,
+        summary: "",
         parentTitle: ancestors.at(-1)?.title ?? null,
         occurrence: null,
       };
@@ -98,6 +118,10 @@ export function documentHeadings(
       ancestors.push(heading);
       return;
     }
+    if (node.type === "table") return;
+    const heading = headings.at(-1);
+    if (node.type === "paragraph" && heading && !heading.summary)
+      heading.summary = contentText(value).replace(/\s+/g, " ").trim().slice(0, summaryLength);
     if (Array.isArray(node.content)) node.content.forEach(visit);
   };
   visit(content);
@@ -119,6 +143,10 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function connectionKey({ route: _route, ...connection }: MapConnection): string {
+  return JSON.stringify(connection);
+}
+
 function changeSummary(before: MapContent, after: MapContent): string {
   const previousNodes = new Map(before.nodes.map((node) => [node.id, node]));
   const previousConnections = new Map(
@@ -136,11 +164,14 @@ function changeSummary(before: MapContent, after: MapContent): string {
       "changed",
       after.nodes.filter((node) => {
         const previous = previousNodes.get(node.id);
-        return previous && headingKey(previous) !== headingKey(node);
+        return (
+          previous &&
+          (headingKey(previous) !== headingKey(node) || previous.parentId !== node.parentId)
+        );
       }).length,
       after.connections.filter((connection) => {
         const previous = previousConnections.get(connection.id);
-        return previous && JSON.stringify(previous) !== JSON.stringify(connection);
+        return previous && connectionKey(previous) !== connectionKey(connection);
       }).length,
     ],
     [
@@ -166,6 +197,7 @@ function changeSummary(before: MapContent, after: MapContent): string {
 export class MapStore {
   private maps = new Map<string, StoredMap>();
   private unreadable: { id: string; error: string }[] = [];
+  private layoutAttempts = new Map<string, number>();
 
   constructor(private readonly library: MapLibrary) {}
 
@@ -389,6 +421,7 @@ export class MapStore {
         ...node,
         title: heading?.title ?? node.title,
         level: heading?.level ?? node.level,
+        summary: heading?.summary ?? "",
         documentTitle: document?.title ?? node.documentTitle,
         parentTitle: heading?.parentTitle ?? null,
         occurrence: heading?.occurrence ?? null,
@@ -549,7 +582,7 @@ export class MapStore {
         kind: "edit",
         operations: headings.map((heading, index) => ({
           kind: "add-node",
-          node: { id: crypto.randomUUID(), ...heading, ...points[index] },
+          node: { id: crypto.randomUUID(), parentId: null, ...heading, ...points[index] },
         })),
       });
     }
@@ -557,7 +590,11 @@ export class MapStore {
       const identities = new Map(map.nodes.map((node) => [node.id, crypto.randomUUID()]));
       return this.create(map.spaceId, `${map.title} copy`, {
         arranged: map.arranged,
-        nodes: map.nodes.map((node) => ({ ...node, id: identities.get(node.id)! })),
+        nodes: map.nodes.map((node) => ({
+          ...node,
+          id: identities.get(node.id)!,
+          parentId: node.parentId && identities.get(node.parentId)!,
+        })),
         connections: map.connections.map((connection) => ({
           ...connection,
           id: crypto.randomUUID(),
@@ -633,7 +670,25 @@ export class MapStore {
     };
   }
 
-  private describe(map: WritingMap) {
+  private layout(map: WritingMap, nodes: readonly ResolvedMapNode[], revised: boolean) {
+    const report = layoutReport(nodes, map.connections);
+    if (!revised) return report;
+    const attempt =
+      report.status === "clear" ? 0 : (this.layoutAttempts.get(map.id) ?? 0) + 1;
+    this.layoutAttempts.set(map.id, attempt);
+    return { ...report, nextStep: this.nextLayoutStep(map, attempt) };
+  }
+
+  private nextLayoutStep(map: WritingMap, attempt: number): string {
+    if (!attempt) return "The layout is clear. The map is ready for the writer.";
+    if (map.arranged)
+      return "The writer arranged this map by hand. Leave the positions unchanged and tell the writer what remains.";
+    if (attempt >= layoutAttemptLimit)
+      return "Stop revising the layout. Tell the writer which problems remain.";
+    return `Improve the layout before you tell the writer the map is ready. This was attempt ${attempt} of ${layoutAttemptLimit}. Use put_inside where one card holds others, and remove only the connections that this replaces. You can also set direction. Send tidy true with the change. Keep every true relationship.`;
+  }
+
+  private describe(map: WritingMap, revised = false) {
     const nodes = this.resolve(map);
     const named = new Map(nodes.map((node) => [node.id, node]));
     return {
@@ -644,12 +699,13 @@ export class MapStore {
       agentAccess: this.access(map),
       handArranged: map.arranged,
       updatedAt: map.updatedAt,
-      nodes: nodes.map(({ deletionId: _deletionId, matches, ...node }) =>
+      layout: this.layout(map, nodes, revised),
+      nodes: nodes.map(({ deletionId: _deletionId, summary: _summary, matches, ...node }) =>
         node.status === "detached" ? { ...node, matches } : node,
       ),
-      connections: map.connections.map((connection) => ({
+      connections: map.connections.map(({ route: _route, ...connection }) => ({
         ...connection,
-        description: connectionSentence(connection, named),
+        description: connectionSentence({ ...connection, route: null }, named),
       })),
     };
   }
@@ -701,7 +757,13 @@ export class MapStore {
         const reference = this.reference(spaceId, node.documentId, node.headingId);
         if (nodes.some((candidate) => headingKey(candidate) === headingKey(reference)))
           throw Error(`${nodeTitle(reference)} appears more than once. Use each heading once per map.`);
-        nodes.push({ id: node.nodeId ?? crypto.randomUUID(), ...reference, x: 0, y: 0 });
+        nodes.push({
+          id: node.nodeId ?? crypto.randomUUID(),
+          parentId: null,
+          ...reference,
+          x: 0,
+          y: 0,
+        });
       }
       if (new Set(nodes.map((node) => node.id)).size !== nodes.length)
         throw Error("Each nodeId must be unique.");
@@ -709,9 +771,13 @@ export class MapStore {
         const node = nodes.find((candidate) =>
           "nodeId" in value ? candidate.id === value.nodeId : headingKey(candidate) === headingKey(value),
         );
-        if (!node) throw Error("A connection refers to a node outside this map.");
+        if (!node) throw Error("A connection or container refers to a node outside this map.");
         return node.id;
       };
+      let grouped = nodes;
+      for (const [index, node] of (parsed.nodes ?? []).entries())
+        if (node.inside)
+          grouped = this.grouped(grouped, nodes[index].id, identity(node.inside));
       const connections = (parsed.connections ?? []).map((connection) => {
         const from = identity(connection.from);
         const to = identity(connection.to);
@@ -722,15 +788,25 @@ export class MapStore {
           to,
           label: connection.label ?? "",
           arrow: connection.arrow ?? ("none" as const),
+          route: null,
         };
       });
-      const points = tidyPositions(nodes, connections);
+      const arranged = applyMapOperations(
+        { title: parsed.title, arranged: false, nodes: grouped, connections },
+        await arrangeMap(grouped, connections, {
+          shape: this.library.shape?.(spaceId),
+          direction: parsed.direction,
+        }),
+        (node) => node,
+      );
+      this.requireAccess(this.defaultAccess(), agentId);
       return this.describe(
         await this.create(spaceId, parsed.title, {
           arranged: false,
-          nodes: nodes.map((node) => ({ ...node, ...points.get(node.id)! })),
-          connections,
+          nodes: arranged.nodes,
+          connections: arranged.connections,
         }),
+        true,
       );
     }
     if (method === "map_restore") {
@@ -751,6 +827,70 @@ export class MapStore {
     }
     if (method === "map_update") return this.agentUpdate(parameters, agentId);
     throw Error("This map operation is unavailable.");
+  }
+
+  private grouped(nodes: MapNode[], nodeId: string, containerId: string): MapNode[] {
+    const places = new Map(nodes.map((node) => [node.id, node]));
+    if (nodeId === containerId || holds(places, nodeId, containerId))
+      throw Error(`${nodeTitle(places.get(nodeId)!)} cannot be inside itself or a card it holds.`);
+    return nodes.map((node) => (node.id === nodeId ? { ...node, parentId: containerId } : node));
+  }
+
+  private placeChanges(
+    content: MapContent,
+    unplaced: readonly string[],
+    inside: ReadonlySet<string>,
+    room: boolean,
+  ): MapOperation[] {
+    let nodes = content.nodes;
+    const known = new Map(nodes.map((node) => [node.id, node]));
+    const depth = (id: string) => nodes.filter((node) => holds(known, node.id, id)).length;
+    const arrivals = new Map<string, string[]>();
+    for (const id of inside) {
+      const containerId = known.get(id)?.parentId;
+      if (containerId) arrivals.set(containerId, [...(arrivals.get(containerId) ?? []), id]);
+    }
+    const containers = [...arrivals.keys()].sort((first, second) => depth(second) - depth(first));
+    const fill = (places: MapNode[], makesRoom: boolean) => {
+      let next = places;
+      const local = containers.filter((id) => places.some((node) => node.id === id));
+      for (const id of local) next = placeInside(next, id, arrivals.get(id)!, false);
+      if (makesRoom) for (const id of local) next = makeRoom(next, id);
+      const changed = new Map(next.map((node) => [node.id, node]));
+      nodes = nodes.map((node) => changed.get(node.id) ?? node);
+    };
+    const waiting = unplaced.filter((id) => known.has(id) && !inside.has(id));
+    const pending = new Set(withContents(nodes, waiting));
+    for (const id of waiting) {
+      const moving = withContents(nodes, [id]);
+      fill(nodes.filter((node) => moving.has(node.id)), true);
+      const placed = nodes.filter((node) => !pending.has(node.id));
+      const neighbours = content.connections.flatMap(({ from, to }) => {
+        const other = moving.has(from) ? to : moving.has(to) ? from : null;
+        return placed.filter((node) => node.id === other);
+      });
+      const frame = mapFrames(nodes).get(id)!;
+      const target = nearbyPlacement(placed, neighbours, null, {
+        width: frame.right - frame.left,
+        height: frame.bottom - frame.top,
+      });
+      nodes = nodes.map((node) =>
+        moving.has(node.id)
+          ? { ...node, x: node.x + target.x - frame.left, y: node.y + target.y - frame.top }
+          : node,
+      );
+      for (const identity of moving) pending.delete(identity);
+      if (room) nodes = makeRoom(nodes, id);
+    }
+    const settled = withContents(nodes, waiting);
+    fill(nodes.filter((node) => !settled.has(node.id)), room);
+    const previous = new Map(content.nodes.map((node) => [node.id, node]));
+    return nodes.flatMap((node): MapOperation[] => {
+      const before = previous.get(node.id)!;
+      return node.x === before.x && node.y === before.y
+        ? []
+        : [{ kind: "move-node", nodeId: node.id, x: node.x, y: node.y }];
+    });
   }
 
   private requireAccess(access: "read" | "edit", agentId?: string): string {
@@ -789,6 +929,7 @@ export class MapStore {
       return connection;
     };
     const unplaced: string[] = [];
+    const inside = new Set<string>();
     for (const operation of parsed.operations) {
       if (operation.op === "add_node") {
         const reference = this.reference(map.spaceId, operation.documentId, operation.headingId);
@@ -796,11 +937,30 @@ export class MapStore {
           throw Error(`${nodeTitle(reference)} is already on this map.`);
         const id = operation.nodeId ?? crypto.randomUUID();
         if (content.nodes.some((node) => node.id === id)) throw Error(`Node ${id} already exists.`);
-        apply({ kind: "add-node", node: { id, ...reference, x: 0, y: 0 } });
-        unplaced.push(id);
+        const containerId = operation.inside ? requireNode(operation.inside).id : null;
+        apply({
+          kind: "add-node",
+          node: { id, ...reference, parentId: containerId, x: 0, y: 0 },
+        });
+        if (containerId) inside.add(id);
+        else unplaced.push(id);
       }
       if (operation.op === "remove_node")
         apply({ kind: "remove-node", nodeId: requireNode(operation.nodeId).id });
+      if (operation.op === "put_inside") {
+        const node = requireNode(operation.nodeId);
+        if (map.arranged && before.nodes.some((candidate) => candidate.id === node.id))
+          throw Error("The writer arranged this map by hand. Suggest the grouping to the writer.");
+        inside.delete(node.id);
+        if (operation.containerId) {
+          const containerId = requireNode(operation.containerId).id;
+          content = { ...content, nodes: this.grouped(content.nodes, node.id, containerId) };
+          inside.add(node.id);
+        } else if (node.parentId) {
+          apply({ kind: "set-parent", nodeId: node.id, parentId: null });
+          unplaced.push(node.id);
+        }
+      }
       if (operation.op === "attach_node") {
         const node = requireNode(operation.nodeId);
         const reference = this.reference(map.spaceId, operation.documentId, operation.headingId);
@@ -821,7 +981,7 @@ export class MapStore {
         if (same) throw Error("These nodes already have the same connection.");
         apply({
           kind: "add-connection",
-          connection: { id: crypto.randomUUID(), from, to, label, arrow },
+          connection: { id: crypto.randomUUID(), from, to, label, arrow, route: null },
         });
       }
       if (operation.op === "update_connection") {
@@ -841,27 +1001,24 @@ export class MapStore {
         });
       if (operation.op === "rename") apply({ kind: "rename", title: operation.title });
     }
-    const waiting = new Set(unplaced.filter((id) => content.nodes.some((node) => node.id === id)));
-    for (const id of [...waiting]) {
-      const placed = content.nodes.filter((node) => !waiting.has(node.id));
-      const neighbours = content.connections.flatMap((connection) => {
-        const other = connection.from === id ? connection.to : connection.to === id ? connection.from : null;
-        const node = placed.find((candidate) => candidate.id === other);
-        return node ? [node] : [];
-      });
-      apply({ kind: "move-node", nodeId: id, ...nearbyPlacement(placed, neighbours) });
-      waiting.delete(id);
-    }
+    this.placeChanges(content, unplaced, inside, !map.arranged).forEach(apply);
     if (parsed.tidy) {
       if (content.arranged)
         throw Error("The writer arranged this map by hand. Leave existing positions unchanged.");
-      for (const [nodeId, point] of tidyPositions(content.nodes, content.connections))
-        apply({ kind: "move-node", nodeId, ...point });
+      const operations = await arrangeMap(content.nodes, content.connections, {
+        shape: this.library.shape?.(map.spaceId),
+        direction: parsed.direction,
+      });
+      operations.forEach(apply);
     }
-    if (contentKey(content) === contentKey(before)) return this.describe(map);
-    const previousNodes = new Map(before.nodes.map((node) => [node.id, headingKey(node)]));
+    const latest = this.live(map.id).map;
+    this.requireAccess(this.access(latest), agentId);
+    this.requireRevision(latest, map.revision);
+    if (contentKey(content) === contentKey(before)) return this.describe(latest, true);
+    const nodeKey = (node: MapNode) => JSON.stringify([headingKey(node), node.parentId]);
+    const previousNodes = new Map(before.nodes.map((node) => [node.id, nodeKey(node)]));
     const previousConnections = new Map(
-      before.connections.map((connection) => [connection.id, JSON.stringify(connection)]),
+      before.connections.map((connection) => [connection.id, connectionKey(connection)]),
     );
     const point: MapRestorePoint = {
       id: crypto.randomUUID(),
@@ -873,15 +1030,15 @@ export class MapStore {
       after: contentKey(content),
       changes: contentChanges(before, content),
       nodeIds: content.nodes
-        .filter((node) => previousNodes.get(node.id) !== headingKey(node))
+        .filter((node) => previousNodes.get(node.id) !== nodeKey(node))
         .map((node) => node.id),
       connectionIds: content.connections
-        .filter((connection) => previousConnections.get(connection.id) !== JSON.stringify(connection))
+        .filter((connection) => previousConnections.get(connection.id) !== connectionKey(connection))
         .map((connection) => connection.id),
     };
-    const next = this.changed(map, content);
-    next.restorePoints = [...map.restorePoints, point].slice(-restorePointLimit);
+    const next = this.changed(latest, content);
+    next.restorePoints = [...latest.restorePoints, point].slice(-restorePointLimit);
     await this.record(entry, next);
-    return { ...this.describe(entry.map), restorePointId: point.id, summary: point.summary };
+    return { ...this.describe(entry.map, true), restorePointId: point.id, summary: point.summary };
   }
 }

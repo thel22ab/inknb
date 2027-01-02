@@ -152,11 +152,19 @@ Heading identities survive renames, level changes, moves, and body edits, includ
 
 A map remembers recent versions of each mapped heading: title, level, neighbouring titles, and a fingerprint of the section text. It stores no prose. A detached node reconnects on its own only when the same section returns. Otherwise the map lists likely headings and the writer chooses.
 
+Any card can hold other cards. A node stores the identity of the card that holds it, and containers nest. A container's frame is derived from its contents and is never stored, so it cannot disagree with them. Moving a container moves its contents. Removing a container leaves its contents with the next container out. A connection between a container and a card it holds stays in the map and is not drawn.
+
+Arranging is shared work. The writer or agent decides what belongs together. The app computes positions. Tidy up and agent arranging use the ELK layered algorithm in a worker, loaded when first needed. Each connected group is laid out with several directions, layering strategies, and seeds for up to 1.5 seconds. The app scores what it would draw. Lines behind cards, covered labels, shared tracks, and crossings cost most. Size relative to the window comes next. Separate groups are packed to the window's shape. Tidying a selection arranges the cards of each container separately and then moves neighbouring cards so the container still fits.
+
+Lines are right-angled. Each connection stores its arranged route relative to the card it starts from. The route is used while it still meets both cards and clears every other card. Otherwise the line is routed again around the cards. Moving a card back makes its route valid again.
+
+`map_create`, `map_read`, and `map_update` return a layout report computed from the drawn geometry. It names each problem and the cards involved. After a change, `nextStep` asks the agent to improve the layout before it reports the map as ready. It stops asking after three attempts in a row.
+
 A node is attached while its identity belongs to a heading. It is detached when the document no longer has that heading. It is unavailable when the document is in Trash or outside the Space. Detached and unavailable nodes keep their last title, position, and connections. They recover automatically when the heading or document returns. Detaching appears only on the map.
 
 The reader shows the whole native document with everything outside the section hidden. It shares the editor's node views and decorations. It is read-only and follows live edits. It shows aside highlights, suggested changes, and the table aside button. Accepting and dismissing suggestions and replies stay in the document. Comments use the document session, composer, recipients, and anchors. An aside created in the reader is a document aside.
 
-Agent updates are atomic and need a current revision. The host saves a restore point before each batch in the map file. Maps keep the latest 20 restore points across restarts. The writer can remove one agent change and keep later work, or restore the whole earlier map. Restoring warns when later edits would also be removed. Both are Undo steps. New nodes use open space near their connections. Agents cannot tidy a map after the writer moves a node.
+Agent updates are atomic and need a current revision. The host saves a restore point before each batch in the map file. Maps keep the latest 20 restore points across restarts. The writer can remove one agent change and keep later work, or restore the whole earlier map. Restoring warns when later edits would also be removed. Both are Undo steps. New nodes use open space near their connections. Agents cannot tidy a map or regroup its existing cards after the writer moves a node.
 
 Maps follow `agent_edits` unless the map has an override. Creating a map follows `agent_edits`. The override is a human control and is unavailable to agent interface tools. Deleting and restoring a map use the same access. Deleted maps stay in Trash and return through Restore deleted map.
 

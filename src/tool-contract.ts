@@ -82,6 +82,7 @@ const mapHeadingInput = {
   headingId: z.string().min(1),
 };
 const mapArrowInput = z.enum(["none", "forward", "both"]);
+const mapDirectionInput = z.enum(["auto", "right", "down"]);
 const mapEndpointInput = z.union([
   z.object({ nodeId: z.string().uuid() }).strict(),
   z.object(mapHeadingInput).strict(),
@@ -95,7 +96,15 @@ export const toolSchemas = {
       title: z.string().trim().min(1).max(200),
       spaceId: z.string().uuid().optional(),
       nodes: z
-        .array(z.object({ nodeId: z.string().uuid().optional(), ...mapHeadingInput }).strict())
+        .array(
+          z
+            .object({
+              nodeId: z.string().uuid().optional(),
+              ...mapHeadingInput,
+              inside: mapEndpointInput.optional(),
+            })
+            .strict(),
+        )
         .max(500)
         .optional(),
       connections: z
@@ -111,6 +120,7 @@ export const toolSchemas = {
         )
         .max(1000)
         .optional(),
+      direction: mapDirectionInput.optional(),
     })
     .strict(),
   map_update: z
@@ -125,6 +135,14 @@ export const toolSchemas = {
                 op: z.literal("add_node"),
                 nodeId: z.string().uuid().optional(),
                 ...mapHeadingInput,
+                inside: z.string().uuid().optional(),
+              })
+              .strict(),
+            z
+              .object({
+                op: z.literal("put_inside"),
+                nodeId: z.string().uuid(),
+                containerId: z.string().uuid().nullable(),
               })
               .strict(),
             z.object({ op: z.literal("remove_node"), nodeId: z.string().uuid() }).strict(),
@@ -163,6 +181,7 @@ export const toolSchemas = {
         )
         .max(1000),
       tidy: z.boolean().optional(),
+      direction: mapDirectionInput.optional(),
     })
     .strict(),
   map_delete: z
@@ -749,11 +768,11 @@ export const toolDescriptions = {
   maps_list:
     "List node maps with their mapId, Space, revision, and effective agentAccess. Includes deleted maps in Trash with their deletionId. Supply spaceId to limit the list.",
   map_read:
-    "Read a node map. Nodes reference document headings by documentId and headingId. A node status is attached, detached, trash, or outside. A detached node lists possible matching headings. Confirm one with attach_node only when it is the same section. Connections include a readable description. Read section prose with document_read.",
+    "Read a node map. Nodes reference document headings by documentId and headingId. A node status is attached, detached, trash, or outside. A detached node lists possible matching headings. Confirm one with attach_node only when it is the same section. parentId names the card that holds a node. Connections include a readable description. layout lists lines behind cards, covered labels, overlaps, and crossings. Read section prose with document_read.",
   map_create:
-    "Create a node map in a Space from document headings. Requires a connected agent and the app setting agent_edits. Read document_read.native.outline for heading identities. Use each heading once. Connections join nodes by nodeId, or by documentId and headingId. The app arranges the nodes. arrow is none, forward, or both. This changes no documents.",
+    "Create a node map in a Space from document headings. Requires a connected agent and the app setting agent_edits. Read document_read.native.outline for heading identities. Use each heading once. Connections join nodes by nodeId, or by documentId and headingId. Any card can hold other cards. Set inside on a node to the card that holds it, and leave out the connection that says the same. arrow is none, forward, or both. The app arranges the map and returns layout with its status, problems, and nextStep. When the status is needs_attention, follow nextStep before you tell the writer the map is ready. direction is auto, right, or down. This changes no documents.",
   map_update:
-    "Change a node map with one atomic batch. Requires a connected agent, agentAccess edit, and the revision from map_read. Supply nodeId on add_node to connect it in the same batch. New nodes are placed in open space and existing nodes keep their positions. tidy rearranges the map and is rejected after the writer arranges it by hand. The batch is one Undo step for the writer. This changes no documents.",
+    "Change a node map with one atomic batch. Requires a connected agent, agentAccess edit, and the revision from map_read. Supply nodeId on add_node to connect it in the same batch. put_inside moves a node into the card that holds it, or out with containerId null. New nodes are placed in open space. Existing nodes move only to make room for a container, or with tidy, which rearranges the map. tidy and put_inside for existing nodes are rejected after the writer arranges the map by hand. Returns layout with its status, problems, and nextStep. Follow nextStep before you tell the writer the map is ready. The batch is one Undo step for the writer. This changes no documents.",
   map_delete:
     "Move a node map to Trash. Requires a connected agent, agentAccess edit, and the revision from map_read. Documents stay unchanged. Use map_restore to recover it.",
   map_restore:

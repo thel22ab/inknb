@@ -470,6 +470,7 @@ class WindowWorkspace implements DocumentHost {
       ...applyMapOperations(map, this.mapEdits.flat(), (node: MapNode) => ({
         ...node,
         status: "attached",
+        summary: "",
         parentTitle: null,
         occurrence: null,
         deletionId: null,
