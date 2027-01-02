@@ -3,6 +3,8 @@ import { Fragment, type Node as DocumentNode } from "prosemirror-model";
 import { importMarkdown } from "./native-markdown";
 import { importHtml } from "./native-html";
 import { importLatex } from "./native-latex";
+import { lineChanges } from "./file-sync";
+import { projectSourceChanges } from "./native-source-edit";
 import {
   nativeDocumentSchema,
   nativeSchema,
@@ -212,6 +214,39 @@ export function needsReimport(stored: NativeDocument): boolean {
   return outdated(stored.content);
 }
 
+function reconcileDocument(
+  source: string,
+  format: SourceFormat,
+  stored: NativeDocument,
+): DocumentNode {
+  const imported = importDocument(source, format);
+  if (stored.format !== format || needsReimport(stored)) return imported;
+  try {
+    const document = nativeSchema.nodeFromJSON(stored.content);
+    document.check();
+    const projection = projectDocument(document);
+    if (projection.text !== stored.source) return imported;
+    const reconciled = projectSourceChanges(
+      document,
+      projection,
+      lineChanges(stored.source, source),
+      format,
+    );
+    const restored = reconciled.type.create(
+      {
+        ...reconciled.attrs,
+        identity: document.attrs.identity,
+        operations: document.attrs.operations,
+      },
+      reconciled.content,
+    );
+    restored.check();
+    return projectDocument(restored).text === source ? restored : imported;
+  } catch {
+    return imported;
+  }
+}
+
 export function restoreDocument(
   source: string,
   path: string | null,
@@ -219,8 +254,9 @@ export function restoreDocument(
 ): DocumentNode {
   const saved = nativeDocumentSchema.safeParse(stored);
   const format = sourceFormat(path, source, saved.data?.format);
-  if (!saved.success || saved.data.source !== source)
-    return importDocument(source, format);
+  if (!saved.success) return importDocument(source, format);
+  if (saved.data.source !== source)
+    return reconcileDocument(source, format, saved.data);
   let document = nativeSchema.nodeFromJSON(saved.data.content);
   if (document.attrs.format !== format)
     throw Error("The saved document format does not match its native content.");

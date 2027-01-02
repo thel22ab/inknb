@@ -514,6 +514,64 @@ async fn store_library(app: tauri::AppHandle, library: Value) -> Result<(), Stri
 }
 
 #[tauri::command]
+async fn read_maps(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let directory = state.directory.join("maps");
+        let mut maps = Vec::new();
+        let mut unreadable = Vec::new();
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(json!({"maps": maps, "unreadable": unreadable}))
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        for entry in entries {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let identity = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let parsed = fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    serde_json::from_slice::<Value>(&bytes).map_err(|error| error.to_string())
+                });
+            match parsed {
+                Ok(value) if value["id"] == json!(identity) => maps.push(value),
+                Ok(_) => unreadable.push(json!({"id": identity, "error": "The map identity does not match its file name."})),
+                Err(error) => unreadable.push(json!({"id": identity, "error": error})),
+            }
+        }
+        Ok(json!({"maps": maps, "unreadable": unreadable}))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn store_map(app: tauri::AppHandle, map: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let identity = uuid::Uuid::parse_str(map["id"].as_str().ok_or("The map needs an identity.")?)
+            .map_err(|error| error.to_string())?;
+        let directory = state.directory.join("maps");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        atomic_write(
+            &directory.join(format!("{identity}.json")),
+            &serde_json::to_vec_pretty(&map).map_err(|error| error.to_string())?,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn allocate_document(
     state: State<DesktopState>,
     document_id: String,
@@ -1872,6 +1930,8 @@ fn main() {
             configuration_font_size,
             remember_document,
             store_library,
+            read_maps,
+            store_map,
             allocate_document,
             inspect_files,
             source_fingerprint,

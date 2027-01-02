@@ -9,6 +9,8 @@ import { bindingSchema, asideReferenceSchema } from "./domain";
 import { asideActionSchema } from "./aside-actions";
 import { documentViewSchema } from "./spaces";
 import { resourceActionSchema } from "./resources";
+import { mapActionSchema, mapConnectionSchema, mapNodeSchema } from "./maps";
+import type { MapSnapshot, MapSummary } from "./maps";
 
 export const hostRequestSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -21,6 +23,7 @@ export const hostRequestSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("snapshot"),
     activeId: z.string().uuid().nullable(),
+    mapId: z.string().uuid().nullable(),
     restoring: z.boolean(),
     readers: z.array(z.string().uuid()),
     versions: z.record(
@@ -38,6 +41,27 @@ export const hostRequestSchema = z.discriminatedUnion("kind", [
     patch: spaceWindowSchema.omit({ id: true, spaceId: true }).partial(),
   }),
   z.object({ kind: z.literal("spaces") }),
+  z.object({
+    kind: z.literal("map-create"),
+    title: z.string().trim().min(1),
+    nodes: z.array(mapNodeSchema).default([]),
+    connections: z.array(mapConnectionSchema).default([]),
+  }),
+  z.object({
+    kind: z.literal("map"),
+    mapId: z.string().uuid(),
+    action: mapActionSchema,
+  }),
+  z.object({ kind: z.literal("map-headings") }),
+  z.object({
+    kind: z.literal("space-document"),
+    documentId: z.string().uuid(),
+  }),
+  z.object({
+    kind: z.literal("restore-document"),
+    documentId: z.string().uuid(),
+    deletionId: z.string().uuid(),
+  }),
   z.object({ kind: z.literal("search"), query: z.string() }),
   z.object({ kind: z.literal("decision-answer"), documentId: z.string().uuid(), decisionId: z.string().uuid(), option: z.number().int().nonnegative().nullable(), text: z.string() }),
   z.object({ kind: z.literal("open-aside"), reference: asideReferenceSchema }),
@@ -135,6 +159,9 @@ export interface HostSnapshot {
   decisions: DocumentDecision[];
   spaces: SpacesState;
   windowId: string;
+  maps: MapSummary[];
+  deletedMaps: (MapSummary & { deletedAt: string })[];
+  map: MapSnapshot | null;
   activityKey: string | null;
   preferences: Preferences;
   profile: string | null;

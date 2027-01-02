@@ -129,7 +129,7 @@
   text-align: center;
   margin: 1.3em 0;
 }
-.editor-host .native-content {
+:is(.editor-host, .map-section) .native-content {
   font-family: var(--writing-font);
   font-size: var(--writing-size);
   line-height: 1.8;

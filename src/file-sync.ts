@@ -1,11 +1,19 @@
 import { ChangeSet, Text } from "@codemirror/state";
-import { diffChars } from "diff";
+import { diffChars, diffLines } from "diff";
 import type { TextChange } from "./domain";
 
+export function lineChanges(before: string, after: string): TextChange[] {
+  return textChanges(diffLines(before, after));
+}
+
 export function fileChanges(before: string, after: string): TextChange[] {
+  return textChanges(diffChars(before, after));
+}
+
+function textChanges(parts: ReturnType<typeof diffChars>): TextChange[] {
   const changes: TextChange[] = [];
   let position = 0;
-  for (const part of diffChars(before, after)) {
+  for (const part of parts) {
     if (!part.added && !part.removed) {
       position += part.value.length;
       continue;

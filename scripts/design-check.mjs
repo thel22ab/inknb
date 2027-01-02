@@ -122,6 +122,29 @@ for (const file of files.filter((file) => file.endsWith(".css"))) {
         problems.push(
           `${filename}:${declaration.source.start.line}: panel tokens belong to the shared design system.`,
         );
+      if (filename === "src/maps.css") {
+        const location = `${filename}:${declaration.source.start.line}`;
+        const withoutTokens = value.replace(/var\([^()]*\)/g, "");
+        if (/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(/i.test(value))
+          problems.push(`${location}: use a color token for ${property}: ${value}.`);
+        if (
+          /^(?:font(?:-size|-weight|-family)?|line-height|letter-spacing)$/.test(property) &&
+          /\d/.test(withoutTokens)
+        )
+          problems.push(`${location}: use a documented type role for ${property}: ${value}.`);
+        if (
+          /^(?:padding|margin|gap|row-gap|column-gap|inset)(?:-.+)?$/.test(property) &&
+          /\d+(?:\.\d+)?(?:px|rem|em)\b/.test(withoutTokens)
+        )
+          problems.push(`${location}: use a spacing token for ${property}: ${value}.`);
+        if (
+          property.startsWith("border") && property.endsWith("radius") &&
+          /\d+(?:px|rem|em)\b/.test(withoutTokens.replace(/calc\(\s*- 1px\)/g, ""))
+        )
+          problems.push(`${location}: use a radius token for ${property}: ${value}.`);
+        if (property === "box-shadow" && !/^(?:var\(--(?:elevation|map-halo)[^)]*\)|inset 0 0 0 \d+px var\(--accent(?:-line)?\)|none)$/.test(value))
+          problems.push(`${location}: use an elevation token for ${property}: ${value}.`);
+      }
       if (
         ["src/panel.css", "src/decisions.css"].includes(filename) &&
         metric &&

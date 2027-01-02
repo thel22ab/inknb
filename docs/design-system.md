@@ -77,6 +77,33 @@ Double-clicking an image opens a fitted preview. The image context menu also pro
 
 Wide tables expand the document column to use available space. Prose keeps its reading width and center. The aside gutter remains separate. Tables scroll horizontally when the available space cannot fit them. Tables inside cards, lists, and quotes stay within their parent.
 
+## Node maps
+
+Maps reuse the panel modal, search field, command rows, `IconButton`, `text-button`, menus, context menus, Library rows, the inline rename field, and the aside composer. `PanelResizer` is shared by the aside column and the map reader. `SearchPanel` is shared by map search lists. The new elements are the node card, connection, connection bar, zoom bar, agent notice, and reader.
+
+Dimensions come from the `--map-*` tokens. Canvas coordinates, zoom, and connection geometry are content and are exempt from interface spacing tokens.
+
+Node cards use the note material, card radius, and card elevation. They are 220 by 92 pixels. The title uses the heading weight and two lines. The muted footer shows the document title. Repeated headings add their parent heading or their order in the document.
+
+| Node state | Treatment |
+| --- | --- |
+| Hover | Accent edge and four connection handles |
+| Selected | Accent wash and a doubled accent edge |
+| Focus | Accent outline outside the card, with handles |
+| Moving | Panel elevation |
+| Connection target | Accent edge |
+| Changed by an agent | Suggestion edge and halo |
+| Detached | Dashed warning edge, warning wash, and Missing heading |
+| Unavailable | Dashed muted edge, paper surface, and In Trash or Not in Space |
+
+Connections use a muted line. Hover and selection use the accent color. Selecting a node or connection dims unrelated connections. Labels sit on a pill over the line. The connection bar groups the label, arrow choice, direction, and removal above the selected line.
+
+The map toolbar sits on the canvas with the title, Add headings, Tidy up, Undo, Redo, and options. The zoom bar stays at the lower left. The agent notice is centered at the lower edge and moves above the zoom bar in narrow canvases.
+
+The reader docks at the right above 760 pixels of map width. It defaults to 400 pixels and resizes between 320 and 560. Narrower maps show it as a sheet over a dimmed canvas. Opening it keeps the selected node in view. Escape closes the reader before clearing the selection.
+
+Empty maps show one sentence and Add headings. Increased contrast uses ink edges and lines. Reduced motion removes camera transitions. Connection handles appear without a fade, because an opacity transition on the canvas shifts the text of every card. Forced colors outline the selection.
+
 ## Writing commands
 
 The writing view has no top bar. The sidebar header contains the library toggle, Commands, and notifications. A standalone library toggle remains when the sidebar is hidden. Command+P opens a searchable command palette. Command+K opens project search in the same palette. Project results show a document title and a passage excerpt. The sidebar has no search field. Arrow keys select a result. Enter runs it. Escape closes it. Unavailable actions retain their disabled state.
@@ -85,7 +112,7 @@ Command panels and notifications use the shared modal panel. Popovers and modal 
 
 ## Build enforcement
 
-`npm run design:check` parses JSX and CSS. It rejects nested panel dialogs, copied panel structure, local panel metric overrides, and raw layout or typography lengths in the shared panel and decision styles. `npm run check` and production builds run this check.
+`npm run design:check` parses JSX and CSS. It rejects nested panel dialogs, copied panel structure, local panel metric overrides, and raw layout or typography lengths in the shared panel and decision styles. Map styles must use the `--map-*` tokens, shared type roles, spacing, radius, and elevation. `npm run check` and production builds run this check.
 
 ## Visual release check
 

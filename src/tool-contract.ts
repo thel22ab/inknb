@@ -77,7 +77,100 @@ const annotationResolveDiscussion = z
   })
   .strict();
 
+const mapHeadingInput = {
+  documentId: z.string().uuid(),
+  headingId: z.string().min(1),
+};
+const mapArrowInput = z.enum(["none", "forward", "both"]);
+const mapEndpointInput = z.union([
+  z.object({ nodeId: z.string().uuid() }).strict(),
+  z.object(mapHeadingInput).strict(),
+]);
+
 export const toolSchemas = {
+  maps_list: z.object({ spaceId: z.string().uuid().optional() }).strict(),
+  map_read: z.object({ mapId: z.string().uuid() }).strict(),
+  map_create: z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      spaceId: z.string().uuid().optional(),
+      nodes: z
+        .array(z.object({ nodeId: z.string().uuid().optional(), ...mapHeadingInput }).strict())
+        .max(500)
+        .optional(),
+      connections: z
+        .array(
+          z
+            .object({
+              from: mapEndpointInput,
+              to: mapEndpointInput,
+              label: z.string().max(200).optional(),
+              arrow: mapArrowInput.optional(),
+            })
+            .strict(),
+        )
+        .max(1000)
+        .optional(),
+    })
+    .strict(),
+  map_update: z
+    .object({
+      mapId: z.string().uuid(),
+      revision: z.number().int().nonnegative(),
+      operations: z
+        .array(
+          z.discriminatedUnion("op", [
+            z
+              .object({
+                op: z.literal("add_node"),
+                nodeId: z.string().uuid().optional(),
+                ...mapHeadingInput,
+              })
+              .strict(),
+            z.object({ op: z.literal("remove_node"), nodeId: z.string().uuid() }).strict(),
+            z
+              .object({
+                op: z.literal("attach_node"),
+                nodeId: z.string().uuid(),
+                ...mapHeadingInput,
+              })
+              .strict(),
+            z
+              .object({
+                op: z.literal("connect"),
+                from: z.string().uuid(),
+                to: z.string().uuid(),
+                label: z.string().max(200).optional(),
+                arrow: mapArrowInput.optional(),
+              })
+              .strict(),
+            z
+              .object({
+                op: z.literal("update_connection"),
+                connectionId: z.string().uuid(),
+                label: z.string().max(200).optional(),
+                arrow: mapArrowInput.optional(),
+                flip: z.boolean().optional(),
+              })
+              .strict(),
+            z
+              .object({ op: z.literal("remove_connection"), connectionId: z.string().uuid() })
+              .strict(),
+            z
+              .object({ op: z.literal("rename"), title: z.string().trim().min(1).max(200) })
+              .strict(),
+          ]),
+        )
+        .max(1000),
+      tidy: z.boolean().optional(),
+    })
+    .strict(),
+  map_delete: z
+    .object({ mapId: z.string().uuid(), revision: z.number().int().nonnegative() })
+    .strict(),
+  map_restore: z
+    .object({ mapId: z.string().uuid(), deletionId: z.string().uuid() })
+    .strict(),
   passage_reference_create: z
     .object({
       documentId: z.string().uuid(),
@@ -653,6 +746,18 @@ export const toolDescriptions = {
     "List documents in recoverable Trash with their documentId, title, local path, deletedAt, and deletionId. Use document_restore to recover a document. Ordinary library and Space lists exclude these documents.",
   document_restore:
     "Restore a document from Trash using documentId and deletionId from document_trash_list or document_delete. Restores its Space memberships and pins, with its source, identity, comments, permissions, and saved drafts intact. Uses the default Space if its previous Spaces are unavailable. Does not grant edit permission.",
+  maps_list:
+    "List node maps with their mapId, Space, revision, and effective agentAccess. Includes deleted maps in Trash with their deletionId. Supply spaceId to limit the list.",
+  map_read:
+    "Read a node map. Nodes reference document headings by documentId and headingId. A node status is attached, detached, trash, or outside. Connections include a readable description. Read section prose with document_read.",
+  map_create:
+    "Create a node map in a Space from document headings. Read document_read.native.outline for heading identities. Use each heading once. Connections join nodes by nodeId, or by documentId and headingId. The app arranges the nodes. arrow is none, forward, or both. This changes no documents.",
+  map_update:
+    "Change a node map with one atomic batch. Requires a connected agent, agentAccess edit, and the revision from map_read. Supply nodeId on add_node to connect it in the same batch. New nodes are placed in open space and existing nodes keep their positions. tidy rearranges the map and is rejected after the writer arranges it by hand. The batch is one Undo step for the writer. This changes no documents.",
+  map_delete:
+    "Move a node map to Trash. Requires a connected agent, agentAccess edit, and the revision from map_read. Documents stay unchanged. Use map_restore to recover it.",
+  map_restore:
+    "Restore a deleted node map with its current deletionId from maps_list. Requires a connected agent and agentAccess edit.",
   spaces_read:
     "List saved Spaces, document membership, per-space pins, home documents, and window state. Documents keep one canonical source and Undo history.",
   space_create:

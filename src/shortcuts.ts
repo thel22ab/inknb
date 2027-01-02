@@ -1,7 +1,7 @@
 import catalog from "./shortcuts.json";
 import type { Preferences } from "./domain";
 
-export type ShortcutScope = "application" | "editor" | "composer" | "annotation";
+export type ShortcutScope = "application" | "editor" | "composer" | "annotation" | "map";
 
 export function normalizeShortcut(binding: string): string {
   return binding.trim().split(/\s+/).map(stroke => {

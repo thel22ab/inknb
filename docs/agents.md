@@ -117,6 +117,16 @@ Agents and writers can create Spaces. Read `spaces_read` before using `space_cre
 
 The writer uses plain verbatim text. Formatting preserves those words. Agents publish a separate presentation through the preview tools.
 
+## Node maps
+
+A node map arranges document headings in a Space and connects them. Use `maps_list` to find maps and `map_read` to read nodes, connections, status, access, and revision. Read `document_read.native.outline` for heading identities and `document_read` for section prose.
+
+`map_create` builds a map from headings and connections. The app arranges it. `map_update` applies one atomic batch. Supply the revision from `map_read`. Set `nodeId` on `add_node` to connect it in the same batch. Each heading appears once per map. Use `attach_node` to reconnect a detached node to another heading.
+
+`map_update`, `map_delete`, and `map_restore` require `agent_connect` and edit access. Agents can edit and delete maps unless `agent_edits` is off or the writer turned off access for that map. Every batch saves a restore point and is one Undo step for the writer. New nodes never move existing ones. `tidy` is rejected after the writer arranges the map by hand.
+
+Asides belong to documents. Use `annotation_create` to discuss a section shown on a map.
+
 ## Rendered presentation
 
 Read `protocol_info.previewGuide` to publish local HTML or PDF output. The agent owns compilation and source maps. Preview comments address presentation and never grant prose edit permission. Read a visual aside image with `preview_capture_read` and its `threadId`.

@@ -24,12 +24,47 @@ import { nativeSchema } from "./native-schema";
 import { captureDocument } from "./native-document";
 import { documentState, publishDocument } from "./document-publication";
 import type { DocumentState } from "./document-publication";
+import { MapStore } from "./map-store";
+import { agentAttribution } from "./domain";
 
 class AppHost {
   private spaces!: Spaces;
   private documents = new DocumentLibrary((reference) =>
     this.openAside(reference),
   );
+  private maps = new MapStore({
+    document: (documentId) => {
+      const session = this.documents.sessions.get(documentId);
+      if (!session) return null;
+      const entry = this.documents
+        .getSnapshot()
+        .documents.find((entry) => entry.id === documentId);
+      return {
+        title: entry?.title ?? "Untitled",
+        deletionId: entry?.trash?.deletionId ?? null,
+        content: session.getSnapshot().metadata.nativeDocument?.content ?? null,
+      };
+    },
+    spaceDocuments: (spaceId) =>
+      this.spaces.getSnapshot().spaces.find((space) => space.id === spaceId)
+        ?.documentIds ?? [],
+    spaces: () => this.spaces.getSnapshot().spaces.map((space) => space.id),
+    agentEdits: () =>
+      this.documents.sessions.values().next().value?.getSnapshot().preferences
+        .agent_edits ?? false,
+    agentName: (agentId) => {
+      if (!agentId) return null;
+      for (const session of this.documents.sessions.values()) {
+        const agent = session
+          .getSnapshot()
+          .metadata.agents.find((agent) => agent.id === agentId);
+        if (agent) return agentAttribution(agent);
+      }
+      return null;
+    },
+    fail: (error) => this.documents.fail(error),
+  });
+  private mapTitles: ReturnType<typeof setTimeout> | undefined;
   private operations = Promise.resolve<unknown>(null);
   private ready = false;
   private activityTargets = new Map<string, string>();
@@ -129,6 +164,15 @@ class AppHost {
         ],
       });
     }
+    await this.maps.initialize();
+    for (const window of this.spaces.getSnapshot().windows)
+      if (window.activeMapId && !this.maps.belongs(window.activeMapId, window.spaceId)) {
+        const space = this.spaces.space(window.spaceId);
+        this.spaces.updateWindow(window.id, {
+          activeMapId: null,
+          activeId: space.homeId ?? space.documentIds[0] ?? null,
+        });
+      }
     await hostWindow.listen<{ id: string; windowId: string; request: unknown }>(
       "inknb-host-request",
       (event) => {
@@ -252,11 +296,15 @@ class AppHost {
       void operation.catch((error) => this.documents.fail(error));
     });
     this.documents.subscribe(() => {
-      if (this.ready) void invoke("host_changed");
+      if (!this.ready) return;
+      void invoke("host_changed");
+      this.scheduleMapTitles();
     });
     for (const session of this.documents.sessions.values())
       session.subscribe(() => {
-        if (this.ready) void invoke("host_changed");
+        if (!this.ready) return;
+        void invoke("host_changed");
+        this.scheduleMapTitles();
       });
     this.ready = true;
     await this.persist();
@@ -276,6 +324,17 @@ class AppHost {
       for (const session of this.documents.sessions.values())
         if (!this.documents.getSnapshot().documents.find(entry => entry.id === session.getSnapshot().metadata.documentId)?.trash) void session.checkFiles();
     }, 1800);
+  }
+
+  private scheduleMapTitles(): void {
+    clearTimeout(this.mapTitles);
+    this.mapTitles = setTimeout(() => {
+      const operation = this.operations
+        .catch(() => undefined)
+        .then(() => this.maps.refreshTitles());
+      this.operations = operation;
+      void operation.catch((error) => this.documents.fail(error));
+    }, 1500);
   }
 
   private async persist(): Promise<void> {
@@ -323,6 +382,7 @@ class AppHost {
     activeId: string | null,
     restoring: boolean,
     readers: string[],
+    mapId: string | null,
   ): Promise<HostSnapshot> {
     const window = this.spaces.window(windowId);
     if (!window.open) throw Error("This writing window is closed.");
@@ -419,7 +479,11 @@ class AppHost {
     }
     const activityKey = this.activityTargets.get(windowId) ?? null;
     this.activityTargets.delete(windowId);
+    const maps = this.maps.list(space.id);
     return {
+      maps: maps.maps.map(({ id, title }) => ({ id, title })),
+      deletedMaps: maps.trash.map(({ id, title, trash }) => ({ id, title, deletedAt: trash!.deletedAt })),
+      map: mapId && this.maps.belongs(mapId, space.id) ? this.maps.snapshot(mapId) : null,
       decisions: [...this.documents.sessions].flatMap(([documentId, session]) => space.documentIds.includes(documentId) ? session.getSnapshot().metadata.decisions.map(decision => ({ documentId, path: session.getSnapshot().path, decision })) : []),
       spaces: {
         ...this.spaces.getSnapshot(),
@@ -481,7 +545,7 @@ class AppHost {
       return this.control("document_activate", { documentId: request.documentId });
     }
     if (request.kind === "snapshot")
-      return this.snapshot(windowId, request.versions, request.activeId ?? window.activeId, request.restoring, request.readers);
+      return this.snapshot(windowId, request.versions, request.activeId ?? (request.mapId ? null : window.activeId), request.restoring, request.readers, request.mapId ?? (request.restoring ? window.activeMapId : null));
     if (request.kind === "window") {
       this.spaces.updateWindow(windowId, {
         ...request.patch,
@@ -504,6 +568,42 @@ class AppHost {
         spaces: this.spaces.getSnapshot(),
         documents: this.documents.getSnapshot().documents.filter(entry => !entry.trash),
       };
+    if (request.kind === "map-headings") return this.maps.headings(window.spaceId);
+    if (request.kind === "map-create") {
+      const map = await this.maps.create(window.spaceId, request.title, {
+        nodes: request.nodes,
+        connections: request.connections,
+        arranged: request.nodes.length > 0,
+      });
+      await invoke("host_changed");
+      return { mapId: map.id };
+    }
+    if (request.kind === "map") {
+      const space = this.spaces.space(window.spaceId);
+      const listed = this.maps.list(space.id);
+      if (![...listed.maps, ...listed.trash].some((map) => map.id === request.mapId))
+        throw Error("This map is outside the window's Space.");
+      const map = await this.maps.act(request.mapId, request.action);
+      await invoke("host_changed");
+      return { mapId: map.id };
+    }
+    if (request.kind === "space-document") {
+      const space = this.spaces.space(window.spaceId);
+      if (!this.documents.getSnapshot().documents.some((entry) => entry.id === request.documentId && !entry.trash))
+        throw Error("This document is unavailable.");
+      this.spaces.update(space.id, {
+        ...space,
+        documentIds: [...new Set([...space.documentIds, request.documentId])],
+      });
+      await this.persist();
+      await invoke("host_changed");
+      return null;
+    }
+    if (request.kind === "restore-document")
+      return this.control("document_restore", {
+        documentId: request.documentId,
+        deletionId: request.deletionId,
+      });
     if (request.kind === "create-space" || request.kind === "update-space") {
       for (const identity of request.documentIds)
         if (!this.documents.getSnapshot().documents.some(entry => entry.id === identity && !entry.trash))
@@ -553,7 +653,7 @@ class AppHost {
           .object({ documentId: z.string().uuid() })
           .passthrough()
           .parse(result).documentId;
-        this.spaces.updateWindow(windowId, { activeId: identity });
+        this.spaces.updateWindow(windowId, { activeId: identity, activeMapId: null });
         await this.persist();
       }
       await invoke("host_changed");
@@ -724,6 +824,18 @@ class AppHost {
       spaceId: requestedSpace,
       ...source
     } = values;
+    if (method === "maps_list" || method.startsWith("map_")) {
+      const registry = this.spaces.getSnapshot();
+      const focused = registry.windows.find((window) => window.id === registry.lastWindowId);
+      const result = await this.maps.control(
+        method,
+        values,
+        focused?.spaceId ?? registry.defaultSpaceId,
+        agentId,
+      );
+      await invoke("host_changed");
+      return result;
+    }
     let windowId =
       z.string().uuid().optional().parse(requestedWindow) ??
       this.spaces

@@ -64,5 +64,19 @@
   {"id": "composer.close","label": "Close composer","scope": "composer","defaults": ["Escape"]},
   {"id": "annotation.send","label": "Send annotation as aside","scope": "annotation","defaults": ["Enter","Mod+Enter","Ctrl+Enter"],"repeat": false},
   {"id": "annotation.edit","label": "Edit annotation","scope": "annotation","defaults": ["F2"]},
-  {"id": "annotation.close","label": "Close annotation","scope": "annotation","defaults": ["Escape"]}
+  {"id": "annotation.close","label": "Close annotation","scope": "annotation","defaults": ["Escape"]},
+  {"id": "map.add-headings","label": "Add headings to map","scope": "map","defaults": ["KeyA"]},
+  {"id": "map.connect","label": "Connect map node","scope": "map","defaults": ["KeyC"]},
+  {"id": "map.connections","label": "List node connections","scope": "map","defaults": ["KeyE"]},
+  {"id": "map.open-reader","label": "Read map node","scope": "map","defaults": ["Enter"]},
+  {"id": "map.open-document","label": "Open map node in document","scope": "map","defaults": ["Mod+Enter"]},
+  {"id": "map.remove","label": "Remove from map","scope": "map","defaults": ["Backspace","Delete"]},
+  {"id": "map.next","label": "Next map node","scope": "map","defaults": ["KeyJ"]},
+  {"id": "map.previous","label": "Previous map node","scope": "map","defaults": ["KeyK"]},
+  {"id": "map.fit","label": "Fit map","scope": "map","defaults": ["Shift+Digit1"]},
+  {"id": "map-new","label": "New map","scope": "application","defaults": []},
+  {"id": "map-tidy","label": "Tidy map","scope": "application","defaults": []},
+  {"id": "map-duplicate","label": "Duplicate map","scope": "application","defaults": []},
+  {"id": "map-rename","label": "Rename map","scope": "application","defaults": []},
+  {"id": "map-delete","label": "Delete map","scope": "application","defaults": []}
 ]

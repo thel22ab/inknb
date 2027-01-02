@@ -1,4 +1,4 @@
-import { observeImageAssets } from "./image-assets";
+import { equationElement, imageNodeView } from "./native-node-views";
 import { formattingCommands, formattingEntries } from "./editor-commands";
 import { markdownInputRules, openCodeFence } from "./markdown-input";
 import { undoInputRule } from "prosemirror-inputrules";
@@ -763,27 +763,7 @@ export class NativeEditor extends NativeDocumentModel {
           this.equation(node, view, getPosition),
         math_block: (node, view, getPosition) =>
           this.equation(node, view, getPosition),
-        image: (node) => {
-          const image = window.document.createElement("img");
-          image.alt = String(node.attrs.alt ?? "");
-          image.dataset.nativeImage = String(node.attrs.identity);
-          image.contentEditable = "false";
-          image.draggable = false;
-          image.addEventListener("load", () => {
-            image.style.setProperty("--image-width", `${image.naturalWidth}px`);
-          });
-          const reference = String(node.attrs.src);
-          const unsubscribe = observeImageAssets(
-            () => session.getWorkingSnapshot().path,
-            [reference],
-            assets => {
-              if (assets[reference]) image.src = assets[reference];
-              else image.removeAttribute("src");
-            },
-            () => { image.alt ||= "Figure could not be loaded"; },
-          );
-          return { dom: image, ignoreMutation: () => true, destroy: unsubscribe };
-        },
+        image: (node) => imageNodeView(node, () => session.getWorkingSnapshot().path),
       },
       handleDOMEvents: {
         drop: (_view, event) => {
@@ -1035,22 +1015,7 @@ export class NativeEditor extends NativeDocumentModel {
     view: EditorView,
     getPosition: () => number | undefined,
   ) {
-    const element = window.document.createElement(
-      node.type.name === "math" ? "span" : "div",
-    );
-    element.contentEditable = "false";
-    const field = new MathfieldElement();
-    element.append(field);
-    field.setAttribute("value", String(node.attrs.value));
-    field.mathVirtualKeyboardPolicy = "manual";
-    field.setAttribute(
-      "aria-label",
-      node.type.name === "math" ? "Equation" : "Display equation",
-    );
-    field.className =
-      node.type.name === "math"
-        ? "native-equation"
-        : "native-equation native-equation-block";
+    const { element, field } = equationElement(node);
     field.addEventListener("input", () => {
       const position = getPosition();
       if (position === undefined) return;

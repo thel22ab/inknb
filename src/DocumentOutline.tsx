@@ -13,6 +13,7 @@ import { X } from "lucide-react";
 import { useDocumentSession, useSessionSelector, sameFields } from "./use-session";
 import { documentOutline } from "./document-structure";
 import { workspace } from "./window-workspace";
+import { showHeadingMenu } from "./map-heading-menu";
 import { writingScale } from "./writing-scale";
 
 export default memo(function DocumentOutline({ active }: { active: boolean }) {
@@ -269,6 +270,7 @@ export default memo(function DocumentOutline({ active }: { active: boolean }) {
                   paddingInlineStart: `${8 + Math.max(0, heading.level - rootLevel) * options.indent}px`,
                 }}
                 data-inknb-control={`outline:${heading.identity}`}
+                onContextMenu={(event) => showHeadingMenu(event, { documentId: state.documentId, headingId: heading.identity })}
                 onPress={() => {
                   workspace.reveal(
                     state.documentId,

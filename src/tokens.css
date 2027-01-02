@@ -63,9 +63,16 @@
   --control-row-height: 32px;
   --menu-min-width: 208px;
   --menu-max-width: 320px;
+  --map-node-width: 220px;
+  --map-node-height: 92px;
+  --map-handle-size: 10px;
+  --map-label-width: 160px;
+  --map-sheet-width: 380px;
+  --map-halo: 0 0 0 3px color-mix(in srgb, var(--suggestion) 40%, transparent);
   --radius-control: 6px;
   --radius-card: 12px;
   --radius-panel: 12px;
+  --radius-pill: 999px;
   --elevation-card: 0 4px 16px var(--shadow);
   --elevation-panel: 0 8px 24px var(--shadow);
   --toolbar-glint: #ffffffb3;

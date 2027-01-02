@@ -1,11 +1,11 @@
-import { formattingCommands } from "./editor-commands";
+import { convertBlock, formattingCommands } from "./editor-commands";
 import { ShortcutResolver } from "./shortcuts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
 import { EditorView, DecorationSet } from "prosemirror-view";
 import { Fragment, Slice } from "prosemirror-model";
 import { StepMap } from "prosemirror-transform";
-import { baseKeymap, setBlockType } from "prosemirror-commands";
+import { baseKeymap } from "prosemirror-commands";
 import { keymap } from "prosemirror-keymap";
 import { Button } from "react-aria-components";
 import { useDocumentSession, useSession } from "./use-session";
@@ -39,7 +39,7 @@ export default function PageText({ bounds, assets }: { bounds: PageNodeBounds; a
     const view = new EditorView(host.current, {
       handleKeyDown: (view, event) => shortcuts.handle(event, session.getSnapshot().preferences, "editor", identity => {
         if (["editor.bold", "editor.italic", "editor.underline", "editor.strikethrough", "editor.code"].includes(identity)) return formattingCommands[identity](view.state, view.dispatch, view);
-        if (identity === "editor.paragraph" || identity.startsWith("editor.heading-")) return setBlockType(identity === "editor.paragraph" ? nativeSchema.nodes.paragraph : nativeSchema.nodes.heading, identity === "editor.paragraph" ? undefined : { level: Number(identity.slice(-1)) })(view.state, view.dispatch, view);
+        if (identity === "editor.paragraph" || identity.startsWith("editor.heading-")) return convertBlock(identity === "editor.paragraph" ? nativeSchema.nodes.paragraph : nativeSchema.nodes.heading, identity === "editor.paragraph" ? undefined : { level: Number(identity.slice(-1)) })(view.state, view.dispatch, view);
         if (identity !== "editor.new-paragraph") return false;
         const transaction = view.state.selection.$from.parent.type.spec.code ? view.state.tr.insertText("\n") : view.state.tr.replaceSelectionWith(nativeSchema.nodes.hard_break.create());
         view.dispatch(transaction);

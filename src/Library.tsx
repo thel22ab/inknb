@@ -3,6 +3,8 @@ import SpaceMenu from "./SpaceMenu";
 import { ActivityButton } from "./ActivityCenter";
 import IconButton from "./IconButton";
 import LibrarySelection from "./LibrarySelection";
+import LibraryMaps from "./LibraryMaps";
+import RenameField from "./RenameField";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import {
@@ -11,8 +13,6 @@ import {
   Tree,
   TreeItem,
   TreeItemContent,
-  Input,
-  TextField,
   useDragAndDrop,
 } from "react-aria-components";
 import { ChevronRight, Command, FileText, Folder, Plus } from "lucide-react";
@@ -43,7 +43,7 @@ function documentContextMenu(
   }).catch((error) => workspace.fail(error));
 }
 
-function isolateRenameInputKeyDown(event: KeyboardEvent<HTMLElement>) {
+export function isolateRenameInputKeyDown(event: KeyboardEvent<HTMLElement>) {
   if (
     event.target instanceof HTMLElement &&
     event.target.closest(".document-rename") &&
@@ -64,12 +64,8 @@ function DocumentRow({
   shortcut?: boolean;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const [title, setTitle] = useState(entry.title);
-  const cancelRename = useRef(false);
   const documentLink = useRef<HTMLButtonElement>(null);
   function startRenaming() {
-    cancelRename.current = false;
-    setTitle(entry.title);
     setRenaming(true);
   }
   const documentIcon = (
@@ -93,33 +89,20 @@ function DocumentRow({
         </Button>
       )}
       {renaming ? (
-        <TextField
-          className="document-rename"
-          aria-label="Document name"
-          value={title}
-          onChange={setTitle}
-        >
-          <Input
-            autoFocus
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={() => {
-              if (!cancelRename.current) workspace.rename(entry.id, title);
-              setRenaming(false);
-            }}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key !== "Enter" && event.key !== "Escape") return;
-              event.preventDefault();
-              cancelRename.current = event.key === "Escape";
-              event.currentTarget.blur();
+        <RenameField
+          label="Document name"
+          title={entry.title}
+          onCommit={(title) => workspace.rename(entry.id, title)}
+          onDone={(restoreFocus) => {
+            setRenaming(false);
+            if (restoreFocus)
               requestAnimationFrame(() =>
                 documentLink.current
                   ?.closest<HTMLElement>('[role="row"]')
                   ?.focus(),
               );
-            }}
-          />
-        </TextField>
+          }}
+        />
       ) : (
         <Button
           ref={documentLink}
@@ -176,8 +159,8 @@ export default function Library({
       parent = parents.get(parent) ?? null;
     }
   }
-  const preferences = workspace.active?.getSnapshot().preferences;
-  const flat = preferences?.library_depth === 0;
+  const preferences = library.preferences;
+  const flat = preferences.library_depth === 0;
   const documents = available.map(entry => ({ entry }));
   function navigateDocument(identity: string | number) {
     if (!available.some(entry => entry.id === identity)) return;
@@ -205,9 +188,9 @@ export default function Library({
   }
   function compareNodes(left: LibraryNode, right: LibraryNode): number {
     if (left.priority !== right.priority) return right.priority - left.priority;
-    if (preferences?.library_sort === "alphabetical")
+    if (preferences.library_sort === "alphabetical")
       return left.title.localeCompare(right.title) || left.order - right.order;
-    if (preferences?.library_sort === "manual") return left.order - right.order;
+    if (preferences.library_sort === "manual") return left.order - right.order;
     return (
       latestActivity(right) - latestActivity(left) || left.order - right.order
     );
@@ -230,7 +213,7 @@ export default function Library({
       if (
         target.type === "item" &&
         target.dropPosition !== "on" &&
-        (preferences?.library_sort !== "manual" ||
+        (preferences.library_sort !== "manual" ||
           draggedIds.current.some(
             (identity) =>
               nodes.find((node) => node.id === identity)?.priority !==
@@ -535,6 +518,7 @@ export default function Library({
             </p>
           )}
         </section>
+        <LibraryMaps onNavigate={onNavigate} />
       </div>
     </aside>
   );

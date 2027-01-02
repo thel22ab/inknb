@@ -75,10 +75,11 @@ const AsidePassage = memo(function AsidePassage({ threadId }: { threadId?: strin
     ? thread?.previewAnchor
     : state.composerPreviewAnchor;
   if (!anchor && !preview) return null;
+  const source = documentSession?.view ?? documentSession?.model;
   const quote = anchor?.native?.region
     ? "Selected image region"
-    : anchor && anchor.status !== "detached" && documentSession?.view
-      ? documentSession.view.passageText(anchor)
+    : anchor && anchor.status !== "detached" && source
+      ? source.passageText(anchor)
       : preview?.quote || anchor?.quote || thread?.originalQuote || "";
   let tableTitle = "";
   if (anchor?.native && anchor.native.from.identity === anchor.native.to.identity) {
@@ -108,7 +109,7 @@ const AsidePassage = memo(function AsidePassage({ threadId }: { threadId?: strin
   );
 });
 
-const Composer = memo(function Composer({
+export const Composer = memo(function Composer({
   threadId,
   onClose,
 }: {

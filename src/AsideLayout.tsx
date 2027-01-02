@@ -4,6 +4,7 @@ import { MessageSquare } from "lucide-react";
 import Asides from "./Asides";
 import { useAutoHideScrollbar } from "./use-auto-hide-scrollbar";
 import IconButton from "./IconButton";
+import PanelResizer from "./PanelResizer";
 import { asideVisible } from "./aside-state";
 import { useAsideSession, useAsideSelector, sameFields } from "./use-session";
 
@@ -32,7 +33,6 @@ export default function AsideLayout({
   const container = useRef<HTMLDivElement>(null);
   const readerViewport = useRef<HTMLDivElement>(null);
   const documentViewport = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ start: number; width: number } | null>(null);
   const [width, setWidth] = useState(window.innerWidth);
   const minimumWidth = 320;
   const minimumProse = Math.min(480, state.preferences.line_width);
@@ -149,61 +149,15 @@ export default function AsideLayout({
               <Asides historyOpen={historyOpen} />
             </div>
           {reserved && (
-            <div
+            <PanelResizer
               className="aside-resizer"
-              role="separator"
-              aria-label="Resize asides"
-              aria-orientation="vertical"
-              aria-valuemin={minimumWidth}
-              aria-valuemax={Math.round(maximumWidth)}
-              aria-valuenow={Math.round(cardWidth)}
-              tabIndex={active ? 0 : -1}
-              data-inknb-control="asides.resize"
-              onPointerDown={(event) => {
-                if (event.button !== 0 || !active) return;
-                event.preventDefault();
-                drag.current = { start: event.clientX, width: cardWidth };
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={(event) => {
-                if (!drag.current) return;
-                onWidthChange?.(
-                  Math.min(
-                    maximumWidth,
-                    Math.max(
-                      minimumWidth,
-                      drag.current.width + drag.current.start - event.clientX,
-                    ),
-                  ),
-                );
-              }}
-              onPointerUp={() => {
-                drag.current = null;
-              }}
-              onPointerCancel={() => {
-                drag.current = null;
-              }}
-              onLostPointerCapture={() => {
-                drag.current = null;
-              }}
-              onKeyDown={(event) => {
-                if (
-                  !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
-                    event.key,
-                  )
-                )
-                  return;
-                event.preventDefault();
-                const next =
-                  event.key === "Home"
-                    ? minimumWidth
-                    : event.key === "End"
-                      ? maximumWidth
-                      : cardWidth + (event.key === "ArrowLeft" ? 24 : -24);
-                onWidthChange?.(
-                  Math.min(maximumWidth, Math.max(minimumWidth, next)),
-                );
-              }}
+              label="Resize asides"
+              minimum={minimumWidth}
+              maximum={maximumWidth}
+              value={cardWidth}
+              active={active}
+              agentControl="asides.resize"
+              onChange={onWidthChange}
             />
           )}
         </aside>

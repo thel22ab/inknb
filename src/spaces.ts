@@ -3,6 +3,7 @@ import { anchorSchema, selectionSchema } from "./domain";
 import { draftSchema } from "./images";
 import { previewAnchorSchema } from "./preview-model";
 import { pageDraftSchema } from "./document-page";
+import { mapViewStateSchema } from "./maps";
 
 export const asideReaderSchema = z.object({
   scrollTop: z.number().nonnegative().default(0),
@@ -37,13 +38,29 @@ export const documentViewSchema = z.object({
     .nullable()
     .default(null),
 });
-export const navigationLocationSchema = z.object({
+const documentLocationSchema = z.object({
   documentId: z.string().uuid(),
   anchor: anchorSchema,
   threadId: z.string().nullable(),
   composer: z.boolean().default(false),
   scrollTop: z.number().nonnegative(),
 });
+const mapLocationSchema = z.object({
+  mapId: z.string().uuid(),
+  view: mapViewStateSchema,
+});
+export const navigationLocationSchema = z.union([
+  mapLocationSchema,
+  documentLocationSchema,
+]);
+export type NavigationLocation = z.infer<typeof navigationLocationSchema>;
+
+export function locationAvailable(
+  location: NavigationLocation,
+  documentIds: readonly string[],
+): boolean {
+  return "mapId" in location || documentIds.includes(location.documentId);
+}
 export const spaceSchema = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1),
@@ -55,7 +72,10 @@ export const spaceWindowSchema = z.object({
   id: z.string().uuid(),
   spaceId: z.string().uuid(),
   activeId: z.string().uuid().nullable(),
+  activeMapId: z.string().uuid().nullable().default(null),
   documents: z.record(z.string().uuid(), documentViewSchema),
+  maps: z.record(z.string().uuid(), mapViewStateSchema).default({}),
+  mapReaderWidth: z.number().finite().min(320).max(560).default(400),
   collapsedIds: z.array(z.string().uuid()),
   sidebarOpen: z.boolean(),
   sidebarWidth: z.number().finite().min(200).max(480),
@@ -126,7 +146,7 @@ export class Spaces {
         throw Error("The active document must belong to its window's space.");
       if (
         window.history.some(
-          (location) => !space.documentIds.includes(location.documentId),
+          (location) => !locationAvailable(location, space.documentIds),
         )
       )
         throw Error("Navigation cannot leave its window's space.");
@@ -201,16 +221,17 @@ export class Spaces {
             ...window.documents,
           },
           activeId:
-            window.activeId && documentIds.includes(window.activeId)
+            window.activeMapId ||
+            (window.activeId && documentIds.includes(window.activeId))
               ? window.activeId
               : (space.homeId ?? documentIds[0] ?? null),
           history: window.history.filter((location) =>
-            documentIds.includes(location.documentId),
+            locationAvailable(location, documentIds),
           ),
           historyIndex:
             window.history
               .slice(0, window.historyIndex + 1)
-              .filter((location) => documentIds.includes(location.documentId))
+              .filter((location) => locationAvailable(location, documentIds))
               .length - 1,
         };
       }),
@@ -254,6 +275,9 @@ export class Spaces {
           id: crypto.randomUUID(),
           spaceId,
           activeId: space.homeId ?? space.documentIds[0] ?? null,
+          activeMapId: null,
+          maps: {},
+          mapReaderWidth: 400,
           documents: Object.fromEntries(
             space.documentIds.map((identity) => [
               identity,
@@ -299,7 +323,7 @@ export class Spaces {
       throw Error("The active document must belong to its window's space.");
     if (
       window.history.some(
-        (location) => !space.documentIds.includes(location.documentId),
+        (location) => !locationAvailable(location, space.documentIds),
       )
     )
       throw Error("Navigation cannot leave its window's space.");

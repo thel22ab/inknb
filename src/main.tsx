@@ -41,6 +41,9 @@ import CommandPalette from "./CommandPalette";
 import LinkEditor from "./LinkEditor";
 import PdfExportDialog from "./PdfExportDialog";
 import CreateSpaceDialog from "./CreateSpaceDialog";
+import DeletedMaps from "./DeletedMaps";
+import MapView from "./MapView";
+import { headingMenu } from "./map-heading-menu";
 import PassageAnnotations from "./PassageAnnotations";
 import LinkPreview from "./LinkPreview";
 import ImageViewer from "./ImageViewer";
@@ -159,6 +162,12 @@ function App() {
   useContextMenus(
     () => {
       const session = workspace.active;
+      if (workspace.getSnapshot().activeMapId)
+        return () => {
+          window.dispatchEvent(
+            new CustomEvent("inknb-map-command", { detail: "comment", cancelable: true }),
+          );
+        };
       if (!session) return;
       return () => {
         if (workspace.active === session) session.startComment();
@@ -169,6 +178,11 @@ function App() {
       const view = workspace.active?.view;
       return view
         ? {
+            heading: (target) => {
+              const headingId = target.closest<HTMLElement>("h1,h2,h3,h4,h5,h6")?.dataset.nativeIdentity;
+              const documentId = workspace.getSnapshot().activeId;
+              return headingId && documentId ? [headingMenu({ documentId, headingId })] : undefined;
+            },
             undo: () => view.undo(),
             redo: () => view.redo(),
             actions: view.contextActions(),
@@ -359,7 +373,9 @@ function App() {
         <CreateSpaceDialog open={library.commandSurface === "new-space"} onOpenChange={open => workspace.update({ commandSurface: open ? "new-space" : null })} />
         <DecisionsPanel open={library.commandSurface === "decisions"} onOpenChange={open => workspace.update({ commandSurface: open ? "decisions" : null })} />
         <ActivityCenter />
-        {!library.activeId && (
+        <DeletedMaps />
+        {library.activeMapId && <MapView />}
+        {!library.activeId && !library.activeMapId && (
           <div className="app">
             <div className="startup-state">
               <p>This space has no documents.</p>

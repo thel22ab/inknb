@@ -9,6 +9,7 @@ pub enum ShortcutScope {
     Editor,
     Composer,
     Annotation,
+    Map,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

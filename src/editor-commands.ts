@@ -9,7 +9,7 @@ import {
 } from "prosemirror-commands";
 import { liftListItem, wrapInList } from "prosemirror-schema-list";
 import { canJoin, liftTarget } from "prosemirror-transform";
-import type { NodeType } from "prosemirror-model";
+import type { Attrs, NodeType } from "prosemirror-model";
 import { nativeSchema } from "./native-schema";
 import catalog from "./shortcuts.json";
 
@@ -73,8 +73,25 @@ function structural(command: Command): Command {
   };
 }
 
+export function convertBlock(type: NodeType, attributes?: Attrs): Command {
+  const applicable = setBlockType(type, attributes);
+  return (state, dispatch) => {
+    if (!applicable(state)) return false;
+    if (dispatch) {
+      const transaction = state.tr;
+      for (const range of state.selection.ranges)
+        transaction.setBlockType(range.$from.pos, range.$to.pos, type, (node) => ({
+          ...attributes,
+          identity: node.attrs.identity,
+        }));
+      dispatch(transaction.scrollIntoView());
+    }
+    return true;
+  };
+}
+
 function headingCommand(level: number): Command {
-  const command = setBlockType(nodes.heading, { level });
+  const command = convertBlock(nodes.heading, { level });
   return structural(
     (state, dispatch, view) =>
       !(level > 4 && state.doc.attrs.format === "latex") &&
@@ -236,7 +253,7 @@ export const formattingCommands: Record<string, Command> = {
   "editor.link": editLink,
   "editor.paragraph": chainCommands(
     codeBlockToParagraphs,
-    setBlockType(nodes.paragraph),
+    convertBlock(nodes.paragraph),
   ),
   ...Object.fromEntries(
     Array.from({ length: 6 }, (_, index) => [
@@ -252,7 +269,7 @@ export const formattingCommands: Record<string, Command> = {
       codeBlockToParagraphs,
       (state, dispatch, view) =>
         state.doc.attrs.format !== "latex" &&
-        setBlockType(nodes.code_block)(state, dispatch, view),
+        convertBlock(nodes.code_block)(state, dispatch, view),
     ),
   ),
 };

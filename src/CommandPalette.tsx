@@ -48,6 +48,17 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
     { id: "sidebar", label: library.sidebarOpen ? "Hide library" : "Show library" },
     { id: "new", label: "New document" },
     { id: "new-space", label: "New space…" },
+    { id: "map-new", label: "New map" },
+    ...(library.activeMapId ? [
+      { id: "map-headings", label: "Add headings to map…" },
+      { id: "map-tidy", label: "Tidy map" },
+      { id: "map-rename", label: "Rename map" },
+      { id: "map-duplicate", label: "Duplicate map" },
+      { id: "map-versions", label: "Agent changes to map…", disabled: !library.map?.points.length },
+      { id: "map-delete", label: "Move map to Trash" },
+    ] : []),
+    ...(library.deletedMaps.length ? [{ id: "map-trash", label: "Restore deleted map…" }] : []),
+    ...library.maps.filter(map => map.id !== library.activeMapId).map(map => ({ id: `open-map:${map.id}`, label: `Open map: ${map.title}` })),
     { id: "open", label: "Open document…" },
     { id: "back", label: "Go back", disabled: library.historyIndex <= 0 },
     { id: "forward", label: "Go forward", disabled: library.historyIndex >= library.history.length - 1 },
@@ -93,7 +104,16 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
     }).catch(error => { if (current) workspace.fail(error); });
     return () => { current = false; };
   }, [open, searching, query, searchVersion]);
-  const matches: PaletteOption[] = searching ? searchMatches.map(match => ({
+  const mapMatches: PaletteOption[] = library.maps.filter(map => query.trim() && terms.every(term => map.title.toLocaleLowerCase().includes(term))).map(map => ({
+    id: `map:${map.id}`,
+    label: map.title,
+    detail: "Map",
+    select: async () => {
+      await workspace.openMap(map.id);
+      if (window.innerWidth <= compactLibraryWidth) workspace.update({ sidebarOpen: false });
+    },
+  }));
+  const matches: PaletteOption[] = searching ? [...mapMatches, ...searchMatches.map((match): PaletteOption => ({
     id: match.documentId,
     label: match.title,
     detail: match.detail,
@@ -103,7 +123,7 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
       if (window.innerWidth <= compactLibraryWidth) workspace.update({ sidebarOpen: false });
       requestAnimationFrame(() => workspace.active?.surface?.focus());
     },
-  })) : commands.filter(command => terms.every(term => command.label.toLocaleLowerCase().includes(term))).map(command => ({ ...command, select: () => workspace.command(command.id) }));
+  }))] : commands.filter(command => terms.every(term => command.label.toLocaleLowerCase().includes(term))).map(command => ({ ...command, select: () => command.id.startsWith("open-map:") ? workspace.openMap(command.id.slice(9)) : workspace.command(command.id) }));
   const selected = matches[Math.min(selectedIndex, matches.length - 1)];
   const run = (command: PaletteOption) => {
     if (command.disabled) return;
@@ -132,13 +152,13 @@ export default function CommandPalette({ session }: { session?: WindowDocument }
       </TextField>
     </PanelBody>
     <PanelBody className="command-results" layout="list">
-      <div id={listId} role="listbox" aria-label={searching ? "Project documents" : "Commands"}>
+      <div id={listId} role="listbox" aria-label={searching ? "Project documents and maps" : "Commands"}>
         {matches.map(command => <button type="button" key={command.id} id={`${listId}-${command.id}`} role="option" aria-selected={command === selected} aria-disabled={command.disabled || undefined} className="command-option" tabIndex={-1} data-inknb-control={`${searching ? "project.document" : "command"}:${command.id}`} onMouseEnter={() => setSelectedIndex(matches.indexOf(command))} onMouseDown={event => event.preventDefault()} onClick={() => run(command)}>
           <span><span className="command-option-label">{command.label}</span>{command.detail && <small>{command.detail}</small>}</span>
           {command.shortcut && <kbd>{command.shortcut}</kbd>}
         </button>)}
       </div>
-      {!matches.length && <PanelEmpty>{searching ? "No matching documents." : "No matching commands."}</PanelEmpty>}
+      {!matches.length && <PanelEmpty>{searching ? "No matching documents or maps." : "No matching commands."}</PanelEmpty>}
     </PanelBody>
   </PanelModal>;
 }

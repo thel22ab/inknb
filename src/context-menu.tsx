@@ -15,9 +15,11 @@ interface ContextMenuOptions {
   preferences?: Preferences;
   copy: boolean;
   actions?: { text: string; action: () => void | Promise<void> }[];
+  submenus?: { text: string; actions: { text: string; action: () => void | Promise<void> }[] }[];
   aside?: () => void;
   region?: () => void;
   native?: {
+    heading?: (target: Element) => ContextMenuOptions["submenus"];
     undo: () => void;
     redo: () => void;
     actions: { text: string; action: () => void }[];
@@ -91,6 +93,13 @@ export async function showContextMenu(options: ContextMenuOptions) {
   if (options.aside) items.push({ kind: "action", id: "aside", label: "Add aside", action: options.aside });
   if (options.region)
     items.push({ kind: "action", id: "region", label: "Comment on region", action: options.region });
+  for (const [index, submenu] of (options.submenus ?? []).entries())
+    items.push({
+      kind: "submenu",
+      id: `submenu:${index}`,
+      label: submenu.text,
+      items: submenu.actions.map((action, position) => ({ kind: "action", id: `submenu:${index}:${position}`, label: action.text, action: action.action })),
+    });
   if (options.native?.actions.length)
     items.push(
       { kind: "separator", id: "format-separator" },
@@ -168,6 +177,7 @@ export function useContextMenus(
         editable: !image && Boolean(editable),
         copy: !image && copy,
         actions: image?.actions ?? table?.actions,
+        submenus: native?.heading?.(target),
         region: image?.region ?? (target.closest(".native-content")
           ? native?.region
           : undefined),

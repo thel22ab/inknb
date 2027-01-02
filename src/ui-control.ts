@@ -20,6 +20,8 @@ const agentControls = new Set([
   "review.toggle", "response.close", "response.body", "history.open",
   "outline.expand", "outline.hide", "space.menu", "space.new-window",
   "preview.latest", "preview.fullscreen", "preview.close", "preview.content",
+  "map.fit", "map.zoom-in", "map.zoom-out", "map.add-headings", "map.reader.resize",
+  "map.reader.body", "map.reader.asides", "map.reader.document", "map.reader.close",
   "preview.pdf", "image.zoom", "image.close", "panel.close",
   ...[
     "project-search", "sidebar", "back", "forward", "activity", "decisions",
@@ -28,7 +30,7 @@ const agentControls = new Set([
   ].map((command) => `command:${command}`),
 ]);
 const agentControlPrefixes = [
-  "library:document:", "library:pinned:", "library:toggle:", "project.document:",
+  "library:document:", "library:map:", "map.node:", "map.connected:", "library:pinned:", "library:toggle:", "project.document:",
   "thread:", "thread.passage:", "aside.passage:", "aside.copy:", "aside.actions:",
   "conversation.collapse:", "conversation.scroll:", "composer.scroll:",
   "proposal.review:", "proposal.original:", "proposal.collapse:",
@@ -136,6 +138,8 @@ export async function inspectInterface() {
           element.matches('button,summary,[role="menuitem"],[role="menuitemradio"],input[type="checkbox"],td[data-review-proposal][tabindex="0"],th[data-review-proposal][tabindex="0"]')
         )
           element.click();
+        else if (parameters.action === "activate" && element.matches("[data-map-node]"))
+          element.dispatchEvent(new CustomEvent("inknb-map-node", { bubbles: true, detail: element.dataset.mapNode }));
         else throw new Error("This action is unavailable for this control.");
         return { acted: true };
       });

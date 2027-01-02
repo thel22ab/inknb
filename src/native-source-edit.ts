@@ -1,6 +1,8 @@
 import type { Node as DocumentNode } from "prosemirror-model";
 import { ChangeSet, Text } from "@codemirror/state";
 import { importDocument, projectDocument } from "./native-document";
+import { matchIdentities } from "./native-identity";
+import type { IdentityEntry } from "./native-identity";
 import { semanticSignature } from "./native-schema";
 import type { SourceFormat } from "./native-schema";
 import { sourcePosition } from "./native-source";
@@ -16,7 +18,7 @@ export function projectSourceChanges(
   const changes = ChangeSet.of(edits, projection.text.length);
   const source = changes.apply(Text.of(projection.text.split("\n"))).toString();
   const next = importDocument(source, format ?? document.attrs.format);
-  const previous: { node: DocumentNode; from: number }[] = [];
+  const previous: IdentityEntry[] = [];
   document.descendants((node, position) => {
     if (!node.isText)
       previous.push({
@@ -24,56 +26,38 @@ export function projectSourceChanges(
         from: changes.mapPos(sourcePosition(projection, position), -1),
       });
   });
-  const used = new Set<string>();
-  const signatures = new Map<string, typeof previous>();
-  for (const entry of previous) {
-    const signature = semanticSignature(entry.node);
-    const matches = signatures.get(signature) ?? [];
-    matches.push(entry);
-    signatures.set(signature, matches);
-  }
-  for (const matches of signatures.values()) matches.reverse();
   const imported = projectDocument(next);
-  const rebuild = (node: DocumentNode, position: number): DocumentNode => {
+  const entries: IdentityEntry[] = [];
+  next.descendants((node, position) => {
+    if (!node.isText)
+      entries.push({ node, from: sourcePosition(imported, position) });
+  });
+  const matches = matchIdentities(previous, entries);
+  const retained = (node: DocumentNode, match: DocumentNode): boolean => {
+    if (node.isText) return true;
+    if (matches.get(node) !== match || node.childCount !== match.childCount) return false;
+    for (let index = 0; index < node.childCount; index += 1)
+      if (!retained(node.child(index), match.child(index))) return false;
+    return true;
+  };
+  const rebuild = (node: DocumentNode): DocumentNode => {
     if (node.isText) return node;
-    const from = sourcePosition(imported, position);
-    const matches = signatures.get(semanticSignature(node));
-    while (
-      matches?.length &&
-      used.has(String(matches.at(-1)!.node.attrs.identity))
-    )
-      matches.pop();
-    const match =
-      matches?.pop() ??
-      previous.find(
-        (entry) =>
-          entry.node.type === node.type &&
-          !used.has(String(entry.node.attrs.identity)) &&
-          Math.abs(entry.from - from) <= 1,
-      );
-    const identity = match?.node.attrs.identity ?? node.attrs.identity;
-    used.add(String(identity));
+    const match = matches.get(node);
     if (
       match &&
-      semanticSignature(match.node) === semanticSignature(node) &&
-      JSON.stringify({
-        ...match.node.attrs,
-        identity: null,
-        signature: null,
-      }) === JSON.stringify({ ...node.attrs, identity: null, signature: null })
-    ) {
-      match.node.descendants((child) => {
-        if (!child.isText) used.add(String(child.attrs.identity));
-      });
-      return match.node;
-    }
+      semanticSignature(match) === semanticSignature(node) &&
+      JSON.stringify({ ...match.attrs, identity: null, signature: null }) ===
+        JSON.stringify({ ...node.attrs, identity: null, signature: null }) &&
+      retained(node, match)
+    )
+      return match;
     const children: DocumentNode[] = [];
-    node.forEach((child, offset) =>
-      children.push(
-        rebuild(child, position + offset + (node.type.name === "doc" ? 0 : 1)),
-      ),
+    node.forEach((child) => children.push(rebuild(child)));
+    return node.type.create(
+      { ...node.attrs, identity: match?.attrs.identity ?? node.attrs.identity },
+      children,
+      node.marks,
     );
-    return node.type.create({ ...node.attrs, identity }, children, node.marks);
   };
-  return rebuild(next, 0);
+  return rebuild(next);
 }

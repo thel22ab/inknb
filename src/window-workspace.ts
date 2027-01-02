@@ -18,8 +18,10 @@ import {
   defaultPreferences,
   asideReferenceSchema,
 } from "./domain";
-import { documentViewSchema, spacesSchema } from "./spaces";
-import type { DocumentViewState, SpaceWindow, SpacesState } from "./spaces";
+import { documentViewSchema, locationAvailable, spacesSchema } from "./spaces";
+import type { DocumentViewState, NavigationLocation, SpaceWindow, SpacesState } from "./spaces";
+import { applyMapOperations, mapViewStateSchema } from "./maps";
+import type { MapAction, MapNode, MapOperation, MapSnapshot, MapViewState } from "./maps";
 import type { DocumentDecision, HostRequest, HostSnapshot } from "./host-protocol";
 import type { DocumentHost } from "./session";
 import type { Library, LibraryNode } from "./workspace";
@@ -28,10 +30,42 @@ import { currentSuggestions, pendingSuggestions, reviewSuggestion } from "./sugg
 
 export const compactLibraryWidth = 980;
 
-type CommandSurface = "commands" | "project-search" | "agents" | "decisions" | "resources" | "history" | "new-space";
+type CommandSurface = "commands" | "project-search" | "agents" | "decisions" | "resources" | "history" | "new-space" | "map-headings" | "map-versions" | "map-trash";
+
+const mapIdentitySchema = z.object({ mapId: z.string().uuid() });
+
+interface WindowMaps {
+  activeMapId: string | null;
+  map: MapSnapshot | null;
+  maps: HostSnapshot["maps"];
+  deletedMaps: HostSnapshot["deletedMaps"];
+  mapViews: Record<string, MapViewState>;
+  mapReaderWidth: number;
+  namingMap: { id: string; surface: "library" | "map" } | null;
+  history: NavigationLocation[];
+}
+
+type WindowLibrary = Omit<Library, "history"> & WindowMaps;
+
+const mapCommands = new Set([
+  "map-tidy", "map-rename", "map-add-headings", "select-all",
+  "comment", "comment-selection", "comment-document", "selection-comment",
+]);
+
+function editText(command: string): boolean {
+  const active = document.activeElement;
+  const reply = active?.closest(".reference-editor");
+  if (reply) {
+    reply.dispatchEvent(new CustomEvent("inknb-editor-command", { detail: command }));
+    return true;
+  }
+  if (!active?.closest('input, textarea, [contenteditable="true"]')) return false;
+  document.execCommand(command);
+  return true;
+}
 
 class WindowWorkspace implements DocumentHost {
-  private state: Library & {
+  private state: WindowLibrary & {
     decisions: DocumentDecision[];
     ready: boolean;
     error: string | null;
@@ -42,6 +76,13 @@ class WindowWorkspace implements DocumentHost {
     profile: string | null;
     commandSurface: CommandSurface | null;
   } = {
+    activeMapId: null,
+    map: null,
+    maps: [],
+    deletedMaps: [],
+    mapViews: {},
+    mapReaderWidth: 400,
+    namingMap: null,
     decisions: [],
     version: 2,
     documents: [],
@@ -64,6 +105,8 @@ class WindowWorkspace implements DocumentHost {
     commandSurface: null,
   };
   readonly sessions = new Map<string, WindowDocument>();
+  private mapSnapshot: MapSnapshot | null = null;
+  private mapEdits: MapOperation[][] = [];
   private documentViews = new Map<string, DocumentViewState>();
   private readers = new Map<string, number>();
 
@@ -166,6 +209,7 @@ class WindowWorkspace implements DocumentHost {
         const snapshot = (await this.request({
           kind: "snapshot",
           activeId: this.state.activeId,
+          mapId: this.state.activeMapId,
           restoring: !this.state.ready,
           readers: [...this.readers.keys()],
           versions,
@@ -214,9 +258,13 @@ class WindowWorkspace implements DocumentHost {
               });
             }
           }
-          const desiredActiveId = this.state.ready && space.documentIds.includes(this.state.activeId ?? "")
+          const layoutMapId = this.state.ready ? this.state.activeMapId : window.activeMapId;
+          const activeMapId = layoutMapId && snapshot.maps.some((map) => map.id === layoutMapId) ? layoutMapId : null;
+          const mapClosed = Boolean(layoutMapId && !activeMapId);
+          const fallbackId = mapClosed ? space.homeId ?? space.documentIds[0] ?? null : window.activeId;
+          const desiredActiveId = activeMapId ? null : this.state.ready && space.documentIds.includes(this.state.activeId ?? "")
             ? this.state.activeId
-            : window.activeId;
+            : fallbackId;
           for (const [identity, session] of this.sessions)
             if (identity !== desiredActiveId && !this.readers.has(identity) && !session.getSnapshot().pendingSource && !sendableSteps(session.model!.state)) {
               this.documentViews.set(identity, { ...documentViewSchema.parse(session.getSnapshot()), scrollTop: this.state.documents.find(entry => entry.id === identity)?.scrollTop ?? session.getSnapshot().sourceScrollTop });
@@ -239,27 +287,34 @@ class WindowWorkspace implements DocumentHost {
               : (window.documents[entry.id]?.scrollTop ?? 0);
             return { ...entry, ...view, scrollTop, open: true };
           });
-          const activeId =
-            this.state.ready &&
-            space.documentIds.includes(this.state.activeId ?? "")
-              ? this.state.activeId
-              : window.activeId;
+          const activeId = desiredActiveId;
+          if (mapClosed && activeId) this.refreshAgain = true;
+          if (snapshot.map?.id === activeMapId) this.mapSnapshot = snapshot.map;
+          else {
+            if (this.mapSnapshot?.id !== activeMapId) this.mapSnapshot = null;
+            if (activeMapId) this.refreshAgain = true;
+          }
           const layout = this.state.ready ? this.state : window;
-          const history = layout.history.filter((location) =>
-            space.documentIds.includes(location.documentId),
-          );
+          const reachable = (location: NavigationLocation) =>
+            locationAvailable(location, space.documentIds) &&
+            (!("mapId" in location) || snapshot.maps.some((map) => map.id === location.mapId));
+          const history = layout.history.filter(reachable);
           const historyIndex =
             layout.history
               .slice(0, layout.historyIndex + 1)
-              .filter((location) =>
-                space.documentIds.includes(location.documentId),
-              ).length - 1;
+              .filter(reachable).length - 1;
           this.state = {
             ...this.state,
             documents,
             decisions: shareValue(this.state.decisions, snapshot.decisions),
             collections: snapshot.library.collections,
             activeId,
+            activeMapId,
+            map: shareValue(this.state.map, this.projectMap()),
+            maps: shareValue(this.state.maps, snapshot.maps),
+            deletedMaps: shareValue(this.state.deletedMaps, snapshot.deletedMaps),
+            mapViews: this.state.ready ? this.state.mapViews : window.maps,
+            mapReaderWidth: layout.mapReaderWidth,
             ready: true,
             error: snapshot.library.error,
             collapsedIds: layout.collapsedIds,
@@ -304,7 +359,7 @@ class WindowWorkspace implements DocumentHost {
   };
 
   update(
-    patch: Partial<Library> & { ready?: boolean; error?: string | null; commandSurface?: CommandSurface | null },
+    patch: Partial<WindowLibrary> & { ready?: boolean; error?: string | null; commandSurface?: CommandSurface | null },
   ): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
@@ -345,6 +400,9 @@ class WindowWorkspace implements DocumentHost {
     ) };
     const patch: Partial<SpaceWindow> = {
       activeId: this.state.activeId,
+      activeMapId: this.state.activeMapId,
+      maps: this.state.mapViews,
+      mapReaderWidth: this.state.mapReaderWidth,
       documents,
       collapsedIds: this.state.collapsedIds,
       sidebarOpen: this.state.sidebarOpen,
@@ -403,6 +461,92 @@ class WindowWorkspace implements DocumentHost {
     await this.activate(reference.documentId);
     this.readAside(reference);
     this.active?.revealSource(reference.threadId);
+  }
+  private projectMap(): MapSnapshot | null {
+    const map = this.mapSnapshot;
+    if (!map || !this.mapEdits.length) return map;
+    return {
+      ...map,
+      ...applyMapOperations(map, this.mapEdits.flat(), (node: MapNode) => ({
+        ...node,
+        status: "attached",
+        parentTitle: null,
+        occurrence: null,
+        deletionId: null,
+      })),
+    };
+  }
+  mapView(mapId: string): MapViewState {
+    return this.state.mapViews[mapId] ?? mapViewStateSchema.parse({});
+  }
+  rememberMapView(mapId: string, patch: Partial<MapViewState>): void {
+    this.state = {
+      ...this.state,
+      mapViews: { ...this.state.mapViews, [mapId]: { ...this.mapView(mapId), ...patch } },
+    };
+    clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => void this.persist().catch((error) => this.fail(error)),
+      400,
+    );
+  }
+  async editMap(operations: MapOperation[]): Promise<void> {
+    const mapId = this.state.activeMapId;
+    if (!mapId || !operations.length) return;
+    this.mapEdits = [...this.mapEdits, operations];
+    this.update({ map: this.projectMap() });
+    try {
+      await this.request({ kind: "map", mapId, action: { kind: "edit", operations } });
+      await this.refresh();
+    } finally {
+      this.mapEdits = this.mapEdits.filter((edit) => edit !== operations);
+      this.update({ map: this.projectMap() });
+    }
+  }
+  async mapAction(mapId: string, action: MapAction): Promise<string> {
+    const result = mapIdentitySchema.parse(
+      await this.request({ kind: "map", mapId, action }),
+    );
+    await this.refresh();
+    return result.mapId;
+  }
+  async newMap(
+    headings: { documentId: string; headingId: string }[] = [],
+    title = "Untitled map",
+  ): Promise<string> {
+    const { mapId } = mapIdentitySchema.parse(
+      await this.request({ kind: "map-create", title, nodes: [], connections: [] }),
+    );
+    if (headings.length)
+      await this.request({ kind: "map", mapId, action: { kind: "add-headings", headings } });
+    await this.refresh();
+    await this.openMap(mapId);
+    this.update({ namingMap: { id: mapId, surface: "map" } });
+    return mapId;
+  }
+  async openMap(mapId: string): Promise<void> {
+    if (!this.state.maps.some((map) => map.id === mapId))
+      throw Error("This map is outside this space.");
+    if (this.state.activeMapId === mapId) return;
+    this.beforeNavigation();
+    this.mapSnapshot = null;
+    this.mapEdits = [];
+    this.update({ activeMapId: mapId, activeId: null, map: null, namingMap: null });
+    await this.refresh();
+    if (this.state.activeMapId === mapId) this.afterNavigation();
+  }
+  async deleteMap(mapId: string): Promise<void> {
+    await this.mapAction(mapId, { kind: "delete" });
+  }
+  async duplicateMap(mapId: string): Promise<void> {
+    await this.openMap(await this.mapAction(mapId, { kind: "duplicate" }));
+  }
+  async renameMap(mapId: string, title: string): Promise<void> {
+    if (title.trim())
+      await this.mapAction(mapId, {
+        kind: "edit",
+        operations: [{ kind: "rename", title: title.trim() }],
+      });
   }
   async newDocument(): Promise<void> {
     const result = z.object({ documentId: z.string().uuid() }).parse(
@@ -468,11 +612,34 @@ class WindowWorkspace implements DocumentHost {
     }
   }
   async command(command: string): Promise<void> {
-    if (command === "commands" || command === "project-search" || command === "agents" || command === "decisions" || command === "resources" || command === "history" || command === "new-space") {
+    if (command === "commands" || command === "project-search" || command === "agents" || command === "decisions" || command === "resources" || command === "history" || command === "new-space" || command === "map-trash" || (this.state.activeMapId && (command === "map-headings" || command === "map-versions"))) {
       activity.update({ open: false });
       this.update({ commandSurface: command });
       return;
     }
+    if (command === "map-new") {
+      await this.newMap();
+      return;
+    }
+    const mapId = this.state.activeMapId;
+    if (mapId) {
+      if (command === "undo" || command === "redo") {
+        if (!editText(command)) await this.mapAction(mapId, { kind: command });
+        return;
+      }
+      if (command === "map-delete") return this.deleteMap(mapId);
+      if (command === "map-duplicate") return this.duplicateMap(mapId);
+      if (command === "map-rename") {
+        this.update({ namingMap: { id: mapId, surface: "map" } });
+        return;
+      }
+      if (
+        mapCommands.has(command) &&
+        !window.dispatchEvent(new CustomEvent("inknb-map-command", { detail: command, cancelable: true }))
+      )
+        return;
+    }
+    if (command.startsWith("map-")) return;
     const session = this.active;
     const state = session?.getSnapshot();
     if (session && state) {
@@ -668,6 +835,8 @@ class WindowWorkspace implements DocumentHost {
         (nodeId) => !ancestors.has(nodeId),
       ),
       activeId: identity,
+      activeMapId: null,
+      map: null,
       documents: this.state.documents.map((entry) =>
         entry.id === identity ? { ...entry, open: true } : entry,
       ),
@@ -691,10 +860,21 @@ class WindowWorkspace implements DocumentHost {
         });
     });
   }
-  beforeNavigation(): void {
-    if (this.navigating || !this.active) return;
-    const state = this.active.getSnapshot();
+  private recordLocation(location: NavigationLocation): void {
+    const index = Math.max(0, this.state.historyIndex);
     const history = [...this.state.history];
+    history[index] = location;
+    this.update({ history, historyIndex: index });
+  }
+  beforeNavigation(): void {
+    if (this.navigating) return;
+    const mapId = this.state.activeMapId;
+    if (mapId) {
+      this.recordLocation({ mapId, view: this.mapView(mapId) });
+      return;
+    }
+    if (!this.active) return;
+    const state = this.active.getSnapshot();
     const scrollTop = this.scrollTop;
     this.active.update({ sourceScrollTop: scrollTop });
     this.documentViews.set(state.metadata.documentId, { ...documentViewSchema.parse(this.active.getSnapshot()), scrollTop });
@@ -705,18 +885,30 @@ class WindowWorkspace implements DocumentHost {
           : entry,
       ),
     });
-    if (this.state.historyIndex >= 0)
-      history[this.state.historyIndex] = {
-        documentId: state.metadata.documentId,
-        anchor: captureAnchor(state.text, state.selection),
-        threadId: state.activeThread,
-        composer: state.composer,
-        scrollTop,
-      };
-    this.update({ history });
+    this.recordLocation({
+      documentId: state.metadata.documentId,
+      anchor: captureAnchor(state.text, state.selection),
+      threadId: state.activeThread,
+      composer: state.composer,
+      scrollTop,
+    });
   }
   afterNavigation(): void {
-    if (this.navigating || !this.active) return;
+    if (this.navigating) return;
+    const mapId = this.state.activeMapId;
+    if (mapId) {
+      const previous = this.state.history[this.state.historyIndex];
+      if (previous && "mapId" in previous && previous.mapId === mapId) return;
+      this.update({
+        history: [
+          ...this.state.history.slice(0, this.state.historyIndex + 1),
+          { mapId, view: this.mapView(mapId) },
+        ],
+        historyIndex: this.state.historyIndex + 1,
+      });
+      return;
+    }
+    if (!this.active) return;
     const state = this.active.getSnapshot();
     const location = {
       documentId: state.metadata.documentId,
@@ -728,6 +920,7 @@ class WindowWorkspace implements DocumentHost {
     const previous = this.state.history[this.state.historyIndex];
     if (
       previous &&
+      !("mapId" in previous) &&
       previous.documentId === location.documentId &&
       previous.threadId === location.threadId &&
       previous.anchor.from === location.anchor.from &&
@@ -748,6 +941,15 @@ class WindowWorkspace implements DocumentHost {
     if (!location) return;
     this.beforeNavigation();
     this.navigating = true;
+    if ("mapId" in location) {
+      try {
+        if (this.state.activeMapId !== location.mapId)
+          this.rememberMapView(location.mapId, location.view);
+        await this.openMap(location.mapId);
+        this.update({ historyIndex: index });
+      } finally { this.navigating = false; }
+      return;
+    }
     try { await this.activate(location.documentId); }
     finally { this.navigating = false; }
     const session = this.sessions.get(location.documentId);
@@ -846,7 +1048,7 @@ class WindowWorkspace implements DocumentHost {
           parent = folders.get(parent)!.parentId;
         }
       }
-    const limit = this.active?.getSnapshot().preferences.library_depth ?? 1;
+    const limit = this.state.preferences.library_depth;
     if (limit >= 0 && parentDepth + subtreeDepth > limit)
       throw Error(`This organization exceeds library_depth = ${limit}.`);
   }

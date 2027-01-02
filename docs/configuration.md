@@ -42,7 +42,7 @@ All keys are optional. Omitted keys use the values above. Unknown keys and unsup
 | `line_width`       | 440 through 820                    | Maximum writing column width in pixels at the default text size           |
 | `reduce_motion`    | Boolean                            | Disables positional animation when true                                   |
 | `autosave`         | Boolean                            | Saves documents automatically when true                                   |
-| `agent_edits`      | Boolean                            | Default agent edit access for documents without an override               |
+| `agent_edits`      | Boolean                            | Default agent edit access for documents and maps without an override      |
 | `comment_recipients` | `choose`, `default` | Shows a recipient menu, or sends comments to the document default agent |
 | `detached_preview` | `document`, `active_document`      | Keeps the detached preview on its document or follows the active document |
 
@@ -131,6 +131,10 @@ Validation rejects unknown commands, invalid keys, overlapping bindings, and amb
 Bindings reload across open windows without restarting. Native menus, palette hints, and tooltips show the primary binding. All alternatives remain active. Native menus display key sequences as hints. Agents change bindings through `configuration_write` with the current fingerprint and preserve unrelated settings.
 
 Document formatting has these defaults. Command+U underlines. Command+Shift+U edits a link. Command+Shift+7, 8, and 9 toggle a numbered list, a bulleted list, and a quote. Command+Option+C toggles a code block. Command+K stays assigned to project search.
+
+Map shortcuts apply while the map canvas has focus. They never run while typing. A adds headings. C connects the focused node. E lists its connections. Enter opens the reader. Command+Enter opens the document. J and K move between nodes. Delete removes the selection. Shift+1 fits the map. The `map.*` command identities accept other bindings.
+
+Arrow keys move between nodes, or pan when no node has focus. Shift+Arrow moves the focused node. Option with Shift+Arrow uses a smaller step. Holding Space and dragging pans. These keys are fixed.
 
 Standard control navigation and macOS system actions remain platform-owned. Shortcut configuration grants no document editing permission and does not expose human submission or review actions to agent UI tools.
 
